@@ -88,11 +88,10 @@ def ejecutar_ciclo_timers(ahora=None):
         )
         stats["sla_retomados"] += 1
 
-    # 2. Aviso de inactividad del usuario (cuando el asesor espera respuesta)
+    # 2. Aviso de inactividad del usuario (aplica tanto si habla con un asesor como con EVO)
     limite_aviso = ahora - timedelta(minutes=Config.USER_INACTIVITY_WARNING_MIN)
     para_avisar = Usuario.query.filter(
-        Usuario.bot_pausado.is_(True),
-        Usuario.estado_chat == 'atendido',
+        Usuario.estado_chat.in_(('atendido', 'bot')),
         Usuario.aviso_inactividad_enviado.is_(False),
         Usuario.esperando_usuario_desde.isnot(None),
         Usuario.esperando_usuario_desde <= limite_aviso,
@@ -104,14 +103,18 @@ def ejecutar_ciclo_timers(ahora=None):
         enviar_texto(usu.telefono, msg)
         usu.aviso_inactividad_enviado = True
         usu.esperando_usuario_desde = ahora
+        if not usu.bot_pausado:
+            usu.estado_chat = 'aviso_enviado'
         db.session.commit()
         stats["avisos_inactividad"] += 1
 
     # 3. Cierre formal por inactividad (+USER_INACTIVITY_CLOSE_MIN) + encuesta "¿Logramos resolver tu consulta? [Sí / No]"
     limite_cierre = ahora - timedelta(minutes=Config.USER_INACTIVITY_CLOSE_MIN)
     para_cerrar = Usuario.query.filter(
-        Usuario.bot_pausado.is_(True),
-        Usuario.estado_chat == 'atendido',
+        db.or_(
+            db.and_(Usuario.bot_pausado.is_(True), Usuario.estado_chat == 'atendido'),
+            Usuario.estado_chat == 'aviso_enviado',
+        ),
         Usuario.aviso_inactividad_enviado.is_(True),
         Usuario.esperando_usuario_desde.isnot(None),
         Usuario.esperando_usuario_desde <= limite_cierre,
@@ -125,7 +128,8 @@ def ejecutar_ciclo_timers(ahora=None):
             f"{msg}\n\n*¿Logramos resolver tu consulta?*",
             [("resuelto:si", "✅ Sí"), ("resuelto:no", "❌ No")],
         )
-        # Reactiva el bot y deja armada la etapa 3 (despedida final si no pulsa Sí/No en USER_INACTIVITY_FINAL_MIN)
+        # Cierra cualquier flujo guiado pendiente, reactiva bot y arma etapa 3 (despedida final)
+        estado_flujo.terminar(usu.telefono)
         usu.bot_pausado = False
         usu.estado_chat = 'bot'
         usu.esperando_usuario_desde = ahora

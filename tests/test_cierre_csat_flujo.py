@@ -65,3 +65,31 @@ def test_encuesta_cierre_boton_si_y_boton_no(app, sent):
         assert Lead.query.filter_by(telefono="51911220002").first().csat == 2
         assert any("asesor" in str(m).lower() for m in sent)
         assert len(sent) >= 2  # mensaje empático + inicio de flujo acc_asesor
+
+
+def test_cierre_inactividad_3_etapas_en_modo_bot_evo(app, sent):
+    """Verifica que la inactividad también dispara cuando el usuario habla con EVO (sin asesor humano)."""
+    with app.app_context():
+        emp = Empresa(clave="comas", nombre_comercial="Colegio Sede Comas", activo=True)
+        db.session.add(emp)
+        db.session.commit()
+
+        bot_logic.brain_gethi("51911220099", "hola", "", "Carlos")
+        u = Usuario.query.filter_by(telefono="51911220099").first()
+        assert u.bot_pausado is False
+        assert u.esperando_usuario_desde is not None
+
+        base = u.esperando_usuario_desde
+        sent.clear()
+        s1 = timers.ejecutar_ciclo_timers(ahora=base + timedelta(minutes=4))
+        assert s1["avisos_inactividad"] == 1 and any("¿Sigues ahí?" in str(m) for m in sent)
+
+        sent.clear()
+        s2 = timers.ejecutar_ciclo_timers(ahora=base + timedelta(minutes=7))
+        assert s2["cierres_inactividad"] == 1 and any("Logramos resolver tu consulta" in str(m) for m in sent)
+
+        sent.clear()
+        s3 = timers.ejecutar_ciclo_timers(ahora=base + timedelta(minutes=9))
+        assert s3["despedidas_finales"] == 1 and any("Gracias por contactarte" in str(m) for m in sent)
+        assert Usuario.query.filter_by(telefono="51911220099").first().esperando_usuario_desde is None
+

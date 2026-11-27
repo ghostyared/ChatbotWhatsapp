@@ -245,9 +245,11 @@ def brain_gethi(tel, txt, btn_id, nombre_wa, tipo='text', media=None, referral=N
     usu.ultima_vez = ahora
     usu.ultimo_msg_entrada = ahora
     # Si el usuario respondió, cancelar cualquier timer de inactividad pendiente
-    if usu.esperando_usuario_desde or usu.aviso_inactividad_enviado:
+    if usu.esperando_usuario_desde or usu.aviso_inactividad_enviado or usu.estado_chat == 'aviso_enviado':
         usu.esperando_usuario_desde = None
         usu.aviso_inactividad_enviado = False
+        if not usu.bot_pausado and usu.estado_chat == 'aviso_enviado':
+            usu.estado_chat = 'bot'
     db.session.commit()
 
     # Cumplimiento Meta: Opt-out automático (BAJA / STOP) para campañas promocionales
@@ -332,6 +334,13 @@ def brain_gethi(tel, txt, btn_id, nombre_wa, tipo='text', media=None, referral=N
         else:
             enviar_texto(tel, "🎙️ Recibí tu nota de voz, pero no pude transcribirla en este momento. ¿Podrías escribirme tu consulta en texto, por favor? ✨")
             return
+
+    # Armar timer de inactividad también para conversaciones activas con EVO (bot_pausado=False)
+    if not usu.bot_pausado:
+        usu.estado_chat = 'bot'
+        usu.esperando_usuario_desde = utcnow()
+        usu.aviso_inactividad_enviado = False
+        db.session.commit()
 
     # Atribución inteligente de campañas (Facebook / Instagram Click-to-WhatsApp Ads)
     if tipo == 'text' and _procesar_campana_ads(tel, txt, nombre_wa, usu, referral):
