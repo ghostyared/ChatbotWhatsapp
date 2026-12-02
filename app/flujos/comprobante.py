@@ -243,8 +243,42 @@ def continuar(ctx, st):
         enviar_texto(ctx.tel, "📸 Necesito la *imagen del comprobante en formato JPG / JPEG* (no PDF). Envíala como foto o escribe *cancelar*.")
         return True
 
+    if st.paso == "nota":
+        cid = d.get("comprobante_id")
+        c = db.session.get(Comprobante, int(cid)) if cid else None
+        if not c:
+            estado.terminar(ctx.tel)
+            return False
+        if ctx.btn_id != "comp_sin_nota" and ctx.tipo == "text" and ctx.txt.strip():
+            c.nota = ctx.txt.strip()[:300]
+            db.session.commit()
+        estado.terminar(ctx.tel)
+        _enviar_confirmacion_final(ctx.tel, c)
+        return True
+
     estado.terminar(ctx.tel)
     return False
+
+
+def _enviar_confirmacion_final(tel, c):
+    detalles = []
+    if c.estudiante_nombre:
+        detalles.append(f"👤 *Estudiante:* {c.estudiante_nombre}")
+    if c.periodo_nombre or c.cuota_nombre:
+        detalles.append(f"📅 *Periodo / Cuota:* {c.periodo_nombre or '-'} · {c.cuota_nombre or '-'}")
+    if c.banco or c.monto:
+        detalles.append(f"🏦 *Banco:* {c.banco or '-'} · 💰 *Monto:* {c.monto or '-'}")
+    if c.numero_operacion or c.fecha_operacion:
+        detalles.append(f"🔢 *N° Operación:* {c.numero_operacion or '-'} · 🕒 *Fecha:* {c.fecha_operacion or '-'}")
+    if c.nota:
+        detalles.append(f"📝 *Observación:* {c.nota}")
+    bloque_det = ("\n" + "\n".join(detalles) + "\n") if detalles else "\n"
+    enviar_botones(
+        tel,
+        f"✅ Recibimos tu comprobante *{c.codigo}* correctamente.{bloque_det}\n"
+        "Tu pago está siendo *validado y procesado por el equipo interno*. Te avisaremos por este chat apenas sea confirmado.",
+        [("comp_enviar", "📤 Enviar otro"), ("acc_deudas", "💳 Mis pagos"), ("CMD_MAIN_MENU", "🏠 Menú Principal")],
+    )
 
 
 def _guardar(ctx, st):
@@ -262,31 +296,38 @@ def _guardar(ctx, st):
         return True
     mime, ext = tipo
 
-    # Análisis con IA multimodal (si GEMINI_API_KEY está configurada): extrae y exige los 4 campos obligatorios
+    # Análisis obligatorio con IA multimodal cuando hay clave de IA (Gemini u OpenRouter):
+    # NUNCA se acepta ni guarda un comprobante si no se logran leer los 4 campos obligatorios.
     datos_voucher = {"numero_operacion": "", "fecha_operacion": "", "banco": "", "monto": ""}
-    if Config.GEMINI_API_KEY:
+    ia_activa = bool(Config.GEMINI_API_KEY or Config.OPENROUTER_API_KEY)
+    if ia_activa:
         extraido = ia_gemini.analizar_comprobante_imagen(data, mime)
-        if isinstance(extraido, dict):
-            datos_voucher.update(extraido)
-            faltantes = []
-            etiquetas = {
-                "numero_operacion": "Número de operación",
-                "fecha_operacion": "Fecha y hora de operación",
-                "banco": "Banco / billetera",
-                "monto": "Monto",
-            }
-            for clave, label in etiquetas.items():
-                if not datos_voucher.get(clave):
-                    faltantes.append(label)
-            if faltantes:
-                lista_f = "\n".join(f"• {f}" for f in faltantes)
-                enviar_texto(
-                    ctx.tel,
-                    "⚠️ *Tu comprobante no puede ser procesado* porque faltan o no son legibles estos datos obligatorios:\n"
-                    f"{lista_f}\n\n"
-                    "Por favor envía una imagen *JPG / JPEG* completa y nítida donde se vean todos los datos (o escribe *cancelar*).",
-                )
-                return True
+        if not isinstance(extraido, dict):
+            logger.warning("Analizador IA no devolvió datos para comprobante de %s", ctx.tel)
+            enviar_texto(
+                ctx.tel,
+                "⚠️ *Tu comprobante no pudo ser leído en este momento.* No será procesado sin validar:\n"
+                "• *Número de operación*\n• *Fecha y hora*\n• *Banco*\n• *Monto*\n\n"
+                "Por favor intenta enviar nuevamente una imagen *JPG / JPEG* nítida del comprobante (o escribe *cancelar*).",
+            )
+            return True
+        datos_voucher.update(extraido)
+        etiquetas = {
+            "numero_operacion": "Número de operación",
+            "fecha_operacion": "Fecha y hora de operación",
+            "banco": "Banco / billetera",
+            "monto": "Monto",
+        }
+        faltantes = [label for clave, label in etiquetas.items() if not datos_voucher.get(clave)]
+        if faltantes:
+            lista_f = "\n".join(f"• {f}" for f in faltantes)
+            enviar_texto(
+                ctx.tel,
+                "⚠️ *Tu comprobante no puede ser procesado* porque faltan o no son legibles estos datos obligatorios:\n"
+                f"{lista_f}\n\n"
+                "Por favor envía una imagen *JPG / JPEG* completa y nítida donde se vean todos los datos (o escribe *cancelar*).",
+            )
+            return True
 
     sha = hashlib.sha256(data).hexdigest()
     num_op = datos_voucher["numero_operacion"]
@@ -303,6 +344,7 @@ def _guardar(ctx, st):
             f.write(data)
 
     d = estado.datos(st)
+    caption = (ctx.media.get("caption") or "").strip()[:300]
     c = Comprobante(
         telefono=ctx.tel,
         nombre_wa=ctx.nombre,
@@ -319,29 +361,27 @@ def _guardar(ctx, st):
         tamano=len(data),
         sha256=sha,
         duplicado=duplicado,
-        nota=(ctx.media.get("caption") or "")[:300],
+        nota=caption,
         contenido=data if en_bd else None,
     )
     db.session.add(c)
     db.session.commit()
-    estado.terminar(ctx.tel)
     logger.info("comprobante %s recibido de %s (dup=%s, op=%s)", c.codigo, ctx.tel, duplicado, num_op)
 
-    detalles = []
-    if c.estudiante_nombre:
-        detalles.append(f"👤 *Estudiante:* {c.estudiante_nombre}")
-    if c.periodo_nombre or c.cuota_nombre:
-        detalles.append(f"📅 *Periodo / Cuota:* {c.periodo_nombre or '-'} · {c.cuota_nombre or '-'}")
-    if c.banco or c.monto:
-        detalles.append(f"🏦 *Banco:* {c.banco or '-'} · 💰 *Monto:* {c.monto or '-'}")
-    if c.numero_operacion or c.fecha_operacion:
-        detalles.append(f"🔢 *N° Operación:* {c.numero_operacion or '-'} · 🕒 *Fecha:* {c.fecha_operacion or '-'}")
-    bloque_det = ("\n" + "\n".join(detalles) + "\n") if detalles else "\n"
+    # Si el padre ya envió una observación junto a la foto (caption) o no está activo el lector IA, cerramos directo;
+    # si no escribió nota, le ofrecemos agregar una observación antes de confirmar.
+    if caption or not ia_activa:
+        estado.terminar(ctx.tel)
+        _enviar_confirmacion_final(ctx.tel, c)
+        return True
 
+    estado.avanzar(st, "nota", comprobante_id=c.id)
     enviar_botones(
         ctx.tel,
-        f"✅ Recibimos tu comprobante *{c.codigo}* correctamente.{bloque_det}\n"
-        "Tu pago está siendo *validado y procesado por el equipo interno*. Te avisaremos por este chat apenas sea confirmado.",
-        [("comp_enviar", "📤 Enviar otro"), ("acc_deudas", "💳 Mis pagos"), ("CMD_MAIN_MENU", "🏠 Menú Principal")],
+        f"👍 ¡Imagen validada correctamente!\n"
+        f"🏦 *{c.banco}* · 💰 *{c.monto}*\n"
+        f"🔢 *N° Op:* {c.numero_operacion} · 🕒 *{c.fecha_operacion}*\n\n"
+        "📝 ¿Deseas agregar alguna *nota u observación* para el área contable? Escríbela ahora o pulsa *Enviar sin nota*:",
+        [("comp_sin_nota", "✅ Enviar sin nota")],
     )
     return True

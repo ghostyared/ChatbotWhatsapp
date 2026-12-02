@@ -81,13 +81,24 @@ def test_comprobante_periodos_cuotas_pendientes_solo_jpg_y_analisis_ia(app, clie
         assert any("no puede ser procesado" in str(m).lower() and "Número de operación" in str(m) for m in sent)
         assert Comprobante.query.count() == 0
 
-        # 6. Imagen nítida con los 4 campos completos -> guarda todo y confirma procesamiento interno
+        # 5b. Si el analizador IA falla (None) -> tampoco guarda comprobante en blanco
+        monkeypatch.setattr(ia_gemini, "analizar_comprobante_imagen", lambda data, mime: None)
+        sent.clear()
+        bot_logic.brain_gethi(tel, "[image]", "", "Padre", tipo="image", media={"id": "img1b"})
+        assert any("no pudo ser leído" in str(m).lower() for m in sent)
+        assert Comprobante.query.count() == 0
+
+        # 6. Imagen nítida con los 4 campos completos -> pide nota/observación del padre y confirma procesamiento interno
         monkeypatch.setattr(
             ia_gemini, "analizar_comprobante_imagen",
             lambda data, mime: {"numero_operacion": "00458912", "fecha_operacion": "02/12/2026 10:15", "banco": "BCP", "monto": "S/ 480.00"},
         )
         sent.clear()
         bot_logic.brain_gethi(tel, "[image]", "", "Padre", tipo="image", media={"id": "img2"})
+        assert any("nota u observación" in str(m).lower() for m in sent)
+
+        sent.clear()
+        bot_logic.brain_gethi(tel, "Pago realizado desde la cuenta de la mamá", "", "Padre", tipo="text")
         assert any("validado y procesado por el equipo interno" in str(m).lower() for m in sent)
 
         c = Comprobante.query.one()
@@ -98,9 +109,10 @@ def test_comprobante_periodos_cuotas_pendientes_solo_jpg_y_analisis_ia(app, clie
         assert c.monto == "S/ 480.00"
         assert c.numero_operacion == "00458912"
         assert c.fecha_operacion == "02/12/2026 10:15"
+        assert c.nota == "Pago realizado desde la cuenta de la mamá"
 
-    # 7. Verificar que todos los campos se ven en /admin/comprobantes
+    # 7. Verificar que todos los campos (incluida la nota del padre) se ven en /admin/comprobantes
     login(client)
     html = client.get("/admin/comprobantes").get_data(as_text=True)
-    for dato in ("Antonela Riofrio", "2026-I", "Pensión Marzo", "BCP", "S/ 480.00", "00458912", "02/12/2026 10:15"):
+    for dato in ("Antonela Riofrio", "2026-I", "Pensión Marzo", "BCP", "S/ 480.00", "00458912", "02/12/2026 10:15", "cuenta de la mamá"):
         assert dato in html
