@@ -116,6 +116,13 @@ class Comprobante(db.Model):
     telefono = db.Column(db.String(20), index=True)
     nombre_wa = db.Column(db.String(100))
     dni_estudiante = db.Column(db.String(20), index=True)
+    estudiante_nombre = db.Column(db.String(160))
+    periodo_nombre = db.Column(db.String(120))
+    cuota_nombre = db.Column(db.String(120))
+    monto = db.Column(db.String(40))
+    numero_operacion = db.Column(db.String(80), index=True)
+    fecha_operacion = db.Column(db.String(60))
+    banco = db.Column(db.String(80))
     archivo = db.Column(db.String(80), nullable=False)       # nombre del archivo (uuid + extensión)
     contenido = db.deferred(db.Column(db.LargeBinary))       # bytes del comprobante cuando COMPROBANTE_ALMACEN=bd
     mime = db.Column(db.String(60))

@@ -60,6 +60,13 @@ COLUMNAS_NUEVAS = [
     ("mensajes", "media_tipo", "VARCHAR(20)"),
     ("mensajes", "media_url", "VARCHAR(500)"),
     ("comprobantes", "contenido", "BLOB"),     # se traduce a BYTEA en PostgreSQL
+    ("comprobantes", "estudiante_nombre", "VARCHAR(160)"),
+    ("comprobantes", "periodo_nombre", "VARCHAR(120)"),
+    ("comprobantes", "cuota_nombre", "VARCHAR(120)"),
+    ("comprobantes", "monto", "VARCHAR(40)"),
+    ("comprobantes", "numero_operacion", "VARCHAR(80)"),
+    ("comprobantes", "fecha_operacion", "VARCHAR(60)"),
+    ("comprobantes", "banco", "VARCHAR(80)"),
     ("leads", "asignado_a", "VARCHAR(60)"),
     ("leads", "dni", "VARCHAR(20)"),
     ("citas", "dni", "VARCHAR(20)"),

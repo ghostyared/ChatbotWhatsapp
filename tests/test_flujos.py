@@ -265,16 +265,17 @@ def carpeta(tmp_path, monkeypatch):
 
 
 def test_comprobante_flujo_completo(app, chat, sent, carpeta, monkeypatch):
-    monkeypatch.setattr(comp_mod, "descargar_media", lambda mid, mx: (PNG, "image/png"))
+    jpg = b"\xff\xd8\xff\xe0" + b"0" * 30
+    monkeypatch.setattr(comp_mod, "descargar_media", lambda mid, mx: (jpg, "image/jpeg"))
     assert "DNI del estudiante" in texto_de(chat.boton("comp_enviar"))
-    assert "foto o el PDF" in texto_de(chat.texto("12345678"))
+    assert "JPG / JPEG" in texto_de(chat.texto("12345678"))
     r = chat.archivo("image", caption="Pensión marzo S/ 350")
     assert "CP-000001" in texto_de(r)
     with app.app_context():
         c = Comprobante.query.one()
-        assert (c.dni_estudiante, c.telefono, c.estado, c.nota, c.mime) == ("12345678", TEL, "pendiente", "Pensión marzo S/ 350", "image/png")
+        assert (c.dni_estudiante, c.telefono, c.estado, c.nota, c.mime) == ("12345678", TEL, "pendiente", "Pensión marzo S/ 350", "image/jpeg")
         assert not c.duplicado
-        assert (carpeta / c.archivo).read_bytes() == PNG
+        assert (carpeta / c.archivo).read_bytes() == jpg
         assert oct((carpeta / c.archivo).stat().st_mode & 0o777) == "0o600"
         assert Conversacion.query.count() == 0
     # mismo archivo otra vez -> marcado como duplicado
@@ -287,13 +288,12 @@ def test_comprobante_rechaza_formato_y_tamano(app, chat, sent, carpeta, monkeypa
     chat.boton("comp_enviar"); chat.texto("12345678")
     monkeypatch.setattr(comp_mod, "descargar_media", lambda mid, mx: (b"GIF89a" + b"0" * 20, "image/gif"))
     assert "Formato no admitido" in texto_de(chat.archivo("image"))
-    monkeypatch.setattr(comp_mod, "descargar_media", lambda mid, mx: (b"MZ\x90\x00" + b"0" * 20, "application/pdf"))
-    assert "Formato no admitido" in texto_de(chat.archivo("document"))   # ejecutable disfrazado de PDF
+    assert "No se aceptan archivos PDF" in texto_de(chat.archivo("document"))
 
     def grande(mid, mx):
         raise MediaError("Archivo demasiado grande")
     monkeypatch.setattr(comp_mod, "descargar_media", grande)
-    assert "No pude recibir el archivo" in texto_de(chat.archivo("image"))
+    assert "No pude recibir la imagen" in texto_de(chat.archivo("image"))
     with app.app_context():
         assert Comprobante.query.count() == 0
         assert Conversacion.query.count() == 1                       # sigue esperando un archivo válido
@@ -301,7 +301,7 @@ def test_comprobante_rechaza_formato_y_tamano(app, chat, sent, carpeta, monkeypa
 
 def test_comprobante_pide_archivo_si_escriben_texto(chat, sent):
     chat.boton("comp_enviar"); chat.texto("12345678")
-    assert "foto o el PDF" in texto_de(chat.texto("ya pagué"))
+    assert "JPG / JPEG" in texto_de(chat.texto("ya pagué"))
 
 
 # ----------------------------------------------------------------- panel de contabilidad
@@ -390,17 +390,18 @@ def test_archivo_inexistente_devuelve_404(app, client, carpeta):
 
 
 def test_comprobante_se_guarda_en_la_base_de_datos(app, client, chat, sent, tmp_path, monkeypatch):
+    jpg = b"\xff\xd8\xff\xe0" + b"0" * 30
     monkeypatch.setattr(Config, "COMPROBANTES_DIR", str(tmp_path / "comp"))
     monkeypatch.setattr(Config, "COMPROBANTE_ALMACEN", "bd")
-    monkeypatch.setattr(comp_mod, "descargar_media", lambda mid, mx: (PNG, "image/png"))
+    monkeypatch.setattr(comp_mod, "descargar_media", lambda mid, mx: (jpg, "image/jpeg"))
     chat.boton("comp_enviar"); chat.texto("12345678")
     assert "CP-000001" in texto_de(chat.archivo("image", caption="Pensión abril"))
     assert not (tmp_path / "comp").exists()                     # nada en disco
     with app.app_context():
         c = Comprobante.query.one()
-        assert c.contenido == PNG and c.sha256 and c.estado == "pendiente"
+        assert c.contenido == jpg and c.sha256 and c.estado == "pendiente"
         cid = c.id
     login(client)
     r = client.get(f"/admin/comprobantes/{cid}/archivo")       # contabilidad lo ve desde la BD
-    assert r.status_code == 200 and r.data == PNG and r.mimetype == "image/png"
+    assert r.status_code == 200 and r.data == jpg and r.mimetype == "image/jpeg"
     assert client.get("/admin/comprobantes").status_code == 200   # el listado no carga los bytes

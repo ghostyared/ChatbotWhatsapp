@@ -125,3 +125,67 @@ def transcribir_audio(audio_bytes, mime_type="audio/ogg"):
                 logger.warning("Error transcribiendo audio con Gemini (%s): %s", modelo, e)
 
     return _transcribir_groq(audio_bytes, mime_limpio)
+
+
+def analizar_comprobante_imagen(img_bytes, mime_type="image/jpeg"):
+    """Analiza una imagen JPG/JPEG de comprobante bancario con Gemini multimodal.
+    Devuelve dict con keys: numero_operacion, fecha_operacion, banco, monto (vacío si no es legible)."""
+    import base64
+    import json
+    import re
+    if not Config.GEMINI_API_KEY or not img_bytes:
+        return None
+    mime_limpio = (mime_type or "image/jpeg").split(";", 1)[0].strip().lower()
+    b64 = base64.b64encode(img_bytes).decode("ascii")
+    prompt = (
+        "Analiza esta imagen de comprobante o voucher de pago bancario/billetera en Perú "
+        "(BCP, BBVA, Interbank, Scotiabank, Yape, Plin, Banco de la Nación, etc.).\n"
+        "Extrae ÚNICAMENTE lo que sea claramente legible en la imagen y devuelve SOLO un objeto JSON válido "
+        "con exactamente estas 4 claves (usa cadena vacía \"\" si algún dato NO aparece o es ilegible; NUNCA inventes):\n"
+        '{"numero_operacion": "", "fecha_operacion": "", "banco": "", "monto": ""}\n'
+        "- numero_operacion: número de operación, transacción, referencia o constancia.\n"
+        "- fecha_operacion: fecha y hora de la operación tal como aparece.\n"
+        "- banco: nombre del banco o billetera (ej. BCP, BBVA, Interbank, Yape, Plin, Scotiabank).\n"
+        "- monto: monto pagado con moneda (ej. S/ 480.00)."
+    )
+    body = {
+        "contents": [{
+            "role": "user",
+            "parts": [
+                {"inlineData": {"mimeType": mime_limpio, "data": b64}},
+                {"text": prompt},
+            ],
+        }],
+        "generationConfig": {"temperature": 0.0, "maxOutputTokens": 300},
+    }
+    modelos = []
+    for m in (Config.GEMINI_MODEL, "gemini-3.8-flash", "gemini-2.5-flash", "gemini-2.0-flash"):
+        if m and m not in modelos:
+            modelos.append(m)
+    for modelo in modelos:
+        url = f"{Config.GEMINI_BASE_URL}/models/{modelo}:generateContent"
+        try:
+            r = requests.post(
+                url, json=body, timeout=Config.IA_TIMEOUT,
+                headers={"x-goog-api-key": Config.GEMINI_API_KEY, "Content-Type": "application/json"},
+            )
+            if r.status_code == 200:
+                partes = (r.json()["candidates"][0].get("content") or {}).get("parts") or []
+                txt = "".join(p.get("text", "") for p in partes if not p.get("thought")).strip()
+                m_json = re.search(r"\{.*\}", txt, re.S)
+                if m_json:
+                    parsed = json.loads(m_json.group(0))
+                    if isinstance(parsed, dict):
+                        return {
+                            "numero_operacion": str(parsed.get("numero_operacion") or "").strip()[:80],
+                            "fecha_operacion": str(parsed.get("fecha_operacion") or "").strip()[:60],
+                            "banco": str(parsed.get("banco") or "").strip()[:80],
+                            "monto": str(parsed.get("monto") or "").strip()[:40],
+                        }
+            else:
+                logger.warning("Gemini comprobante (%s) respondió %s: %s", modelo, r.status_code, r.text[:200])
+                if r.status_code not in (404, 429, 503):
+                    break
+        except Exception as e:
+            logger.warning("Error analizando comprobante con Gemini (%s): %s", modelo, e)
+    return None
