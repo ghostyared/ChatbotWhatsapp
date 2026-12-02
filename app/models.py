@@ -22,6 +22,7 @@ class Empresa(db.Model):
     horario_json = db.Column(db.Text, default='')
     prompt_sistema = db.Column(db.Text, default='')
     base_conocimiento = db.Column(db.Text, default='')
+    medios_pago = db.Column(db.Text, default='')
     telefono_asesor = db.Column(db.String(30), default='')
     cola_asesores = db.Column(db.String(80), default='general')
     activo = db.Column(db.Boolean, default=True, nullable=False)

@@ -205,6 +205,8 @@ def conocimiento(empresa=None):
     if empresa is not None:
         if empresa.base_conocimiento:
             partes.append(empresa.base_conocimiento)
+        if getattr(empresa, "medios_pago", None):
+            partes.append("MEDIOS DE PAGO OFICIALES:\n" + empresa.medios_pago)
     else:
         try:
             del_panel = Ajuste.obtener('ia_conocimiento')

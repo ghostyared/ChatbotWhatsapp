@@ -1867,6 +1867,7 @@ def ia_empresa_guardar():
     emp.cola_asesores = (request.form.get('cola_asesores') or 'general').strip()[:80]
     emp.prompt_sistema = (request.form.get('prompt_sistema') or '').strip()[:6000]
     emp.base_conocimiento = (request.form.get('base_conocimiento') or '').strip()[:15000]
+    emp.medios_pago = (request.form.get('medios_pago') or '').strip()[:4000]
     emp.activo = request.form.get('activo') == '1'
     try:
         emp.orden = int(request.form.get('orden') or 0)

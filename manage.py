@@ -88,6 +88,7 @@ COLUMNAS_NUEVAS = [
     ("usuarios_sistema", "en_linea", "BOOLEAN NOT NULL DEFAULT TRUE"),
     ("usuarios_sistema", "empresa_id", "INTEGER"),
     ("usuarios_sistema", "max_chats", "INTEGER NOT NULL DEFAULT 10"),
+    ("empresas", "medios_pago", "TEXT DEFAULT ''"),
 ]
 
 

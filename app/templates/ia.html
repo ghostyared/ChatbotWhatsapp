@@ -542,6 +542,11 @@
                     </div>
 
                     <div style="margin-bottom:12px;">
+                        <label style="display:block;font-size:12px;color:var(--text-secondary);margin-bottom:4px;">Medios de pago oficiales de {{ e.nombre_comercial }} (bancos, cuentas, Yape/Plin, código de pago)</label>
+                        <textarea name="medios_pago" maxlength="4000" style="min-height:95px;" placeholder="Ej:&#10;- BCP (Pago de servicios: buscar '{{ e.nombre_comercial }}' con DNI del alumno)&#10;- BBVA / Interbank / Scotiabank: ...&#10;- Yape/Plin oficial: ...&#10;- Luego envía tu comprobante por este WhatsApp en Soy Estudiante -> Enviar comprobante.">{{ e.medios_pago or '' }}</textarea>
+                    </div>
+
+                    <div style="margin-bottom:12px;">
                         <label style="display:block;font-size:12px;color:var(--text-secondary);margin-bottom:4px;">Base de conocimiento oficial (costos, sedes, carreras, requisitos, propuestas)</label>
                         <textarea name="base_conocimiento" maxlength="15000" style="min-height:240px;" placeholder="Escribe aquí solo la información oficial de {{ e.nombre_comercial }}...">{{ e.base_conocimiento or '' }}</textarea>
                     </div>
@@ -595,6 +600,10 @@
                             <input type="text" name="horario_atencion" value="Lunes a viernes, 08:00 a 18:00"
                                    style="width:100%;padding:9px 12px;background:var(--input-bg);border:1px solid var(--border-color);border-radius:6px;color:var(--text-primary);box-sizing:border-box;">
                         </div>
+                    </div>
+                    <div style="margin-bottom:12px;">
+                        <label style="display:block;font-size:12px;color:var(--text-secondary);margin-bottom:4px;">Medios de pago oficiales (opcional)</label>
+                        <textarea name="medios_pago" maxlength="4000" style="min-height:80px;" placeholder="Bancos, cuentas, código de pago, Yape/Plin oficial..."></textarea>
                     </div>
                     <div style="margin-bottom:12px;">
                         <label style="display:block;font-size:12px;color:var(--text-secondary);margin-bottom:4px;">Base de conocimiento oficial</label>
