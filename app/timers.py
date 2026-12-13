@@ -132,6 +132,7 @@ def ejecutar_ciclo_timers(ahora=None):
         estado_flujo.terminar(usu.telefono)
         usu.bot_pausado = False
         usu.estado_chat = 'bot'
+        usu.asignado_a = None
         usu.esperando_usuario_desde = ahora
         usu.aviso_inactividad_enviado = True
         lead = Lead.query.filter_by(telefono=usu.telefono).order_by(Lead.id.desc()).first()

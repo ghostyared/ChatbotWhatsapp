@@ -61,7 +61,7 @@
 </style>
 {% set _p = request.path %}
 {% set _rol = session.get('user_role') %}
-<header class="top-navbar">
+<header class="top-navbar" id="topNavbar" data-csrf="{{ csrf_token() }}">
     <div class="brand-logo">
         <i class="fa-solid fa-robot"></i>
         <span>{{ brand.bot_name }} CRM</span>
@@ -130,6 +130,8 @@
     let _primeraCargaCola = true;
 
     function _csrfNav() {
+        const nav = document.getElementById('topNavbar');
+        if (nav && nav.dataset.csrf) return nav.dataset.csrf;
         const m = document.querySelector('meta[name="csrf-token"]');
         return m ? m.content : '';
     }

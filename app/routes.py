@@ -1110,6 +1110,9 @@ def api_materiales():
 @agente_required
 def api_send_media(tel):
     """Envía una imagen, video o PDF al contacto desde la biblioteca (material_id), archivo subido o URL HTTPS."""
+    usu = Usuario.query.filter_by(telefono=tel).first()
+    if usu and usu.estado_chat == 'atendido' and usu.asignado_a and usu.asignado_a != g.user.username and g.user.rol not in ('admin', 'supervisor'):
+        return jsonify({"error": f"🔒 Chat atendido por {usu.asignado_a}. Solo lectura hasta que lo libere o transfiera."}), 403
     tipo = (request.form.get('tipo') or '').strip().lower()
     caption = (request.form.get('caption') or '').strip()[:1024]
     material_id = (request.form.get('material_id') or '').strip()
@@ -1163,6 +1166,10 @@ def api_send_media(tel):
 
     if resp is None or resp.status_code != 200:
         return jsonify({"error": "WhatsApp rechazó el envío multimedia"}), 502
+    ult_msg = Mensaje.query.filter_by(telefono=tel, direccion='SALIDA').order_by(Mensaje.id.desc()).first()
+    if ult_msg:
+        ult_msg.nombre = f"👤 {g.user.nombre_completo or g.user.username}"[:100]
+        db.session.commit()
     return jsonify({"status": "success"}), 200
 
 
