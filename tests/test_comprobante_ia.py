@@ -222,8 +222,12 @@ def test_aprobar_comprobante_sube_a_recaudo_y_envia_boleta_pdf_whatsapp(app, cli
     assert len(doc_msgs) == 1
     assert doc_msgs[0]["document"]["id"] == "MEDIA_PDF_4704"
     assert doc_msgs[0]["document"]["filename"] == "B001-00004704.pdf"
-    assert "B001-00004704" in doc_msgs[0]["document"]["caption"]
-    assert "intranet.mariategui.edu.pe" in doc_msgs[0]["document"]["caption"]
+    caption = doc_msgs[0]["document"]["caption"]
+    assert "B001-00004704" in caption
+    assert "2026-I" in caption
+    assert "Pensión Marzo" in caption
+    assert "banco de procedencia" in caption
+    assert "intranet.mariategui.edu.pe" in caption
 
     with app.app_context():
         c_ok = db.session.get(Comprobante, cid)

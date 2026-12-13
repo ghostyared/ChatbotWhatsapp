@@ -685,14 +685,22 @@ def enviar_boleta_whatsapp(c, recaudo_data):
     pdf_b64 = str((recaudo_data or {}).get("pdf_base64") or "").strip()
     pdf_url = str((recaudo_data or {}).get("pdf_url") or c.pdf_url or "").strip()
 
-    lineas = [f"✅ ¡Tu pago (*{c.codigo}*) fue aprobado y registrado correctamente!"]
+    lineas = [f"✅ ¡Tu comprobante (*{c.codigo}*) fue registrado correctamente!"]
     if boleta:
         lineas.append(f"🧾 *Boleta:* {boleta}")
     if est:
         lineas.append(f"👤 *Estudiante:* {est}")
+    if c.periodo_nombre:
+        lineas.append(f"📅 *Periodo:* {c.periodo_nombre}")
+    if c.cuota_nombre:
+        lineas.append(f"📌 *Cuota:* {c.cuota_nombre}")
     if total not in (None, ""):
         lineas.append(f"💰 *Monto:* S/ {total}")
-    lineas.append(f"\n🌐 También puedes consultar todos tus comprobantes y boletas en *{intranet}*")
+    lineas.append(
+        "\n🔍 *Nota importante:* Todo comprobante es validado contra el banco de procedencia "
+        "(operación y movimiento bancario) como parte de la auditoría del área contable."
+    )
+    lineas.append(f"🌐 Puedes revisar el estado de tu comprobante y tus boletas en *{intranet}*")
     caption = "\n".join(lineas)
 
     # 1) Prioridad: decodificar pdf_base64 y subirlo a Meta Media API
