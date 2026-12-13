@@ -265,3 +265,11 @@ def test_aprobar_comprobante_error_recaudo_mantiene_pendiente(app, client, sent,
     assert "ya registrado en recaudo" in r.get_data(as_text=True)
     with app.app_context():
         assert db.session.get(Comprobante, cid).estado == "pendiente"
+
+
+def test_normalizacion_bancos_y_fechas_espanol_yape():
+    assert comp_mod._normalizar_banco("Banco de Crédito del Perú (BCP)") == "BCP"
+    assert comp_mod._normalizar_banco("Yape") == "YAPE"
+    assert comp_mod._normalizar_banco("BBVA Continental") == "BBVA"
+    assert comp_mod._normalizar_fecha_hora("13 dic. 2026 - 02:35 p. m.") == "2026-12-13 14:35:00"
+    assert comp_mod._normalizar_fecha_hora("02/12/2026 10:15") == "2026-12-02 10:15:00"

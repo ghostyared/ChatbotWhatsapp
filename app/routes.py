@@ -1314,11 +1314,19 @@ def comprobante_revisar(cid):
     recaudo_res = None
     if accion == 'aprobar':
         id_cuota_form = (request.form.get('id_cuota') or '').strip()
+        banco_orig_form = (request.form.get('banco_origen') or '').strip().upper()
         banco_dest_form = (request.form.get('banco_destino') or '').strip().upper()
+        num_op_form = (request.form.get('numero_operacion') or '').strip()
+        fecha_op_form = (request.form.get('fecha_operacion') or '').strip()
+        monto_form = (request.form.get('monto') or '').strip()
         recaudo_res = enviar_a_recaudo(
             c,
             id_cuota_override=int(id_cuota_form) if id_cuota_form.isdigit() else None,
+            banco_origen_override=banco_orig_form or None,
             banco_destino_override=banco_dest_form or None,
+            numero_operacion_override=num_op_form or None,
+            fecha_operacion_override=fecha_op_form or None,
+            monto_override=monto_form or None,
         )
         if not recaudo_res["ok"]:
             flash(f'No se pudo registrar {c.codigo} en Recaudo: {recaudo_res["error"]}', 'danger')

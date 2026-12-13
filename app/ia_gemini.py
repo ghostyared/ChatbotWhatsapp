@@ -127,6 +127,20 @@ def transcribir_audio(audio_bytes, mime_type="audio/ogg"):
     return _transcribir_groq(audio_bytes, mime_limpio)
 
 
+def _normalizar_comprobante_dict(parsed):
+    """Normaliza la salida JSON de IA para comprobantes (5 campos + alias 'banco')."""
+    banco_orig = str(parsed.get("banco_origen") or parsed.get("banco") or "").strip()[:80]
+    banco_dest = str(parsed.get("banco_destino") or "").strip()[:80]
+    return {
+        "numero_operacion": str(parsed.get("numero_operacion") or "").strip()[:80],
+        "fecha_operacion": str(parsed.get("fecha_operacion") or "").strip()[:60],
+        "banco": banco_orig,
+        "banco_origen": banco_orig,
+        "banco_destino": banco_dest,
+        "monto": str(parsed.get("monto") or "").strip()[:40],
+    }
+
+
 def _analizar_comprobante_openrouter(img_bytes, mime_limpio, prompt):
     """Respaldo opcional vía OpenRouter multimodal si Gemini falla o GEMINI_API_KEY está vacía."""
     import base64
@@ -167,12 +181,7 @@ def _analizar_comprobante_openrouter(img_bytes, mime_limpio, prompt):
                 if m_json:
                     parsed = json.loads(m_json.group(0))
                     if isinstance(parsed, dict):
-                        return {
-                            "numero_operacion": str(parsed.get("numero_operacion") or "").strip()[:80],
-                            "fecha_operacion": str(parsed.get("fecha_operacion") or "").strip()[:60],
-                            "banco": str(parsed.get("banco") or "").strip()[:80],
-                            "monto": str(parsed.get("monto") or "").strip()[:40],
-                        }
+                        return _normalizar_comprobante_dict(parsed)
             else:
                 logger.warning("OpenRouter comprobante (%s) respondió %s: %s", modelo, r.status_code, r.text[:200])
         except Exception as e:
@@ -182,7 +191,7 @@ def _analizar_comprobante_openrouter(img_bytes, mime_limpio, prompt):
 
 def analizar_comprobante_imagen(img_bytes, mime_type="image/jpeg"):
     """Analiza una imagen JPG/JPEG de comprobante bancario con Gemini multimodal (y respaldo OpenRouter).
-    Devuelve dict con keys: numero_operacion, fecha_operacion, banco, monto (vacío si no es legible)."""
+    Devuelve dict con keys: numero_operacion, fecha_operacion, banco, banco_origen, banco_destino, monto."""
     import base64
     import json
     import re
@@ -193,12 +202,15 @@ def analizar_comprobante_imagen(img_bytes, mime_type="image/jpeg"):
         "Analiza esta imagen de comprobante o voucher de pago bancario/billetera en Perú "
         "(BCP, BBVA, Interbank, Scotiabank, Yape, Plin, Banco de la Nación, etc.).\n"
         "Extrae ÚNICAMENTE lo que sea claramente legible en la imagen y devuelve SOLO un objeto JSON válido "
-        "con exactamente estas 4 claves (usa cadena vacía \"\" si algún dato NO aparece o es ilegible; NUNCA inventes):\n"
-        '{"numero_operacion": "", "fecha_operacion": "", "banco": "", "monto": ""}\n'
+        "con exactamente estas 5 claves (usa cadena vacía \"\" si algún dato NO aparece o es ilegible; NUNCA inventes):\n"
+        '{"banco_origen": "", "banco_destino": "", "numero_operacion": "", "fecha_operacion": "", "monto": ""}\n'
+        "- banco_origen: banco o billetera desde donde se realizó el pago (usa nombre corto estándar en mayúsculas: "
+        "YAPE, PLIN, BCP, BBVA, INTERBANK, SCOTIABANK, BANCO DE LA NACION, etc.).\n"
+        "- banco_destino: banco o billetera de la cuenta que recibe el pago (ej. BCP, BBVA, INTERBANK, YAPE, PLIN). "
+        "Si es una transferencia dentro del mismo banco (ej. BCP a BCP) repite ese banco; si no aparece en la imagen deja \"\".\n"
         "- numero_operacion: número de operación, transacción, referencia o constancia.\n"
-        "- fecha_operacion: fecha y hora de la operación tal como aparece.\n"
-        "- banco: nombre del banco o billetera (ej. BCP, BBVA, Interbank, Yape, Plin, Scotiabank).\n"
-        "- monto: monto pagado con moneda (ej. S/ 480.00)."
+        "- fecha_operacion: fecha y hora de la operación, preferentemente en formato YYYY-MM-DD HH:MM:SS (o tal como aparece).\n"
+        "- monto: monto pagado con moneda (ej. S/ 350.00)."
     )
     if Config.GEMINI_API_KEY:
         b64 = base64.b64encode(img_bytes).decode("ascii")
@@ -230,12 +242,7 @@ def analizar_comprobante_imagen(img_bytes, mime_type="image/jpeg"):
                     if m_json:
                         parsed = json.loads(m_json.group(0))
                         if isinstance(parsed, dict):
-                            return {
-                                "numero_operacion": str(parsed.get("numero_operacion") or "").strip()[:80],
-                                "fecha_operacion": str(parsed.get("fecha_operacion") or "").strip()[:60],
-                                "banco": str(parsed.get("banco") or "").strip()[:80],
-                                "monto": str(parsed.get("monto") or "").strip()[:40],
-                            }
+                            return _normalizar_comprobante_dict(parsed)
                 else:
                     logger.warning("Gemini comprobante (%s) respondió %s: %s", modelo, r.status_code, r.text[:200])
                     if r.status_code not in (404, 429, 503):

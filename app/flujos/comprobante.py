@@ -72,12 +72,57 @@ def _parse_monto(valor):
         return 0.0
 
 
+_MESES_ES = {
+    "ene": "01", "enero": "01", "feb": "02", "febrero": "02", "mar": "03", "marzo": "03",
+    "abr": "04", "abril": "04", "may": "05", "mayo": "05", "jun": "06", "junio": "06",
+    "jul": "07", "julio": "07", "ago": "08", "agosto": "08", "sep": "09", "set": "09",
+    "septiembre": "09", "setiembre": "09", "oct": "10", "octubre": "10",
+    "nov": "11", "noviembre": "11", "dic": "12", "diciembre": "12",
+}
+
+
+def _normalizar_banco(nombre, default=""):
+    """Normaliza nombres de bancos/billeteras de Perú a códigos cortos estándar para Recaudo."""
+    txt = re.sub(r"\s+", " ", str(nombre or "").strip()).upper()
+    if not txt:
+        return default
+    for patron, codigo in (
+        ("YAPE", "YAPE"),
+        ("PLIN", "PLIN"),
+        ("CREDITO", "BCP"),
+        ("CRÉDITO", "BCP"),
+        ("BCP", "BCP"),
+        ("BBVA", "BBVA"),
+        ("CONTINENTAL", "BBVA"),
+        ("INTERBANK", "INTERBANK"),
+        ("SCOTIA", "SCOTIABANK"),
+        ("NACION", "BANCO DE LA NACION"),
+        ("NACIÓN", "BANCO DE LA NACION"),
+        ("BIF", "BANBIF"),
+        ("PICHINCHA", "PICHINCHA"),
+    ):
+        if patron in txt:
+            return codigo
+    return txt[:80]
+
+
 def _normalizar_fecha_hora(valor):
-    """Normaliza fechas de vouchers peruanos a 'YYYY-MM-DD HH:MM:SS' para SubirComprobante.php."""
+    """Normaliza fechas de vouchers peruanos (incluyendo meses en español de Yape/Plin) a 'YYYY-MM-DD HH:MM:SS'."""
     txt = re.sub(r"\s+", " ", str(valor or "").strip())
     if not txt:
         return datetime.now(ZoneInfo(Config.APP_TIMEZONE)).strftime("%Y-%m-%d %H:%M:%S")
-    txt_norm = txt.replace("a. m.", "AM").replace("p. m.", "PM").replace("a.m.", "AM").replace("p.m.", "PM")
+    txt_norm = re.sub(r"\ba\.?\s*m\.?\b", "AM", txt, flags=re.I)
+    txt_norm = re.sub(r"\bp\.?\s*m\.?\b", "PM", txt_norm, flags=re.I)
+    # Reemplazar formatos tipo "13 dic. 2026 - 02:35 PM" o "13 de diciembre de 2026 14:35"
+    m_es = re.search(
+        r"(\d{1,2})\s*(?:de\s+)?([a-záéíóú]+)\.?\s*(?:de\s+)?(\d{4})(?:\s*[-–,]?\s*(\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AP]M)?))?",
+        txt_norm, flags=re.I,
+    )
+    if m_es:
+        mes = _MESES_ES.get(m_es.group(2).lower())
+        if mes:
+            hora = (m_es.group(4) or "00:00:00").strip()
+            txt_norm = f"{int(m_es.group(1)):02d}/{mes}/{m_es.group(3)} {hora}".strip()
     formatos = (
         "%Y-%m-%d %H:%M:%S",
         "%Y-%m-%d %H:%M",
@@ -368,8 +413,11 @@ def _guardar(ctx, st):
     mime, ext = tipo
 
     # Análisis obligatorio con IA multimodal cuando hay clave de IA (Gemini u OpenRouter):
-    # NUNCA se acepta ni guarda un comprobante si no se logran leer los 4 campos obligatorios.
-    datos_voucher = {"numero_operacion": "", "fecha_operacion": "", "banco": "", "monto": ""}
+    # NUNCA se acepta ni guarda un comprobante si no se logran leer los campos obligatorios.
+    datos_voucher = {
+        "numero_operacion": "", "fecha_operacion": "",
+        "banco": "", "banco_origen": "", "banco_destino": "", "monto": "",
+    }
     ia_activa = bool(Config.GEMINI_API_KEY or Config.OPENROUTER_API_KEY)
     if ia_activa:
         extraido = ia_gemini.analizar_comprobante_imagen(data, mime)
@@ -378,15 +426,22 @@ def _guardar(ctx, st):
             enviar_texto(
                 ctx.tel,
                 "⚠️ *Tu comprobante no pudo ser leído en este momento.* No será procesado sin validar:\n"
-                "• *Número de operación*\n• *Fecha y hora*\n• *Banco*\n• *Monto*\n\n"
+                "• *Banco origen / destino*\n• *Número de operación*\n• *Fecha y hora*\n• *Monto*\n\n"
                 "Por favor intenta enviar nuevamente una imagen *JPG / JPEG* nítida del comprobante (o escribe *cancelar*).",
             )
             return True
         datos_voucher.update(extraido)
+        if not datos_voucher.get("banco") and datos_voucher.get("banco_origen"):
+            datos_voucher["banco"] = datos_voucher["banco_origen"]
+        if datos_voucher.get("banco"):
+            datos_voucher["banco"] = _normalizar_banco(datos_voucher["banco"])
+            datos_voucher["banco_origen"] = datos_voucher["banco"]
+        if datos_voucher.get("banco_destino"):
+            datos_voucher["banco_destino"] = _normalizar_banco(datos_voucher["banco_destino"])
         etiquetas = {
             "numero_operacion": "Número de operación",
             "fecha_operacion": "Fecha y hora de operación",
-            "banco": "Banco / billetera",
+            "banco": "Banco origen / billetera",
             "monto": "Monto",
         }
         faltantes = [label for clave, label in etiquetas.items() if not datos_voucher.get(clave)]
@@ -429,7 +484,7 @@ def _guardar(ctx, st):
         numero_operacion=num_op[:80],
         fecha_operacion=datos_voucher["fecha_operacion"][:60],
         banco=datos_voucher["banco"][:80],
-        banco_destino=(Config.RECAUDO_BANCO_DESTINO_DEFAULT or "BCP")[:80],
+        banco_destino=(datos_voucher.get("banco_destino") or Config.RECAUDO_BANCO_DESTINO_DEFAULT or "BCP")[:80],
         archivo=nombre_archivo,
         mime=mime,
         tamano=len(data),
@@ -472,7 +527,15 @@ def _leer_bytes_comprobante(c):
     return None
 
 
-def enviar_a_recaudo(c, id_cuota_override=None, banco_destino_override=None):
+def enviar_a_recaudo(
+    c,
+    id_cuota_override=None,
+    banco_origen_override=None,
+    banco_destino_override=None,
+    numero_operacion_override=None,
+    fecha_operacion_override=None,
+    monto_override=None,
+):
     """Envía el comprobante aprobado al endpoint SubirComprobante.php (clave 'registrar_comprobante').
     Si el endpoint no está activo, devuelve {'skipped': True, 'ok': True} para no bloquear aprobaciones locales."""
     ep = ep_cli.obtener_endpoint("registrar_comprobante", solo_activo=True)
@@ -482,6 +545,13 @@ def enviar_a_recaudo(c, id_cuota_override=None, banco_destino_override=None):
     img_bytes = _leer_bytes_comprobante(c)
     if not img_bytes:
         return {"skipped": False, "ok": False, "data": None, "error": "No se encontró el archivo de imagen del comprobante."}
+
+    if numero_operacion_override:
+        c.numero_operacion = str(numero_operacion_override).strip()[:80]
+    if fecha_operacion_override:
+        c.fecha_operacion = str(fecha_operacion_override).strip()[:60]
+    if monto_override:
+        c.monto = str(monto_override).strip()[:40]
 
     id_cuota = id_cuota_override if id_cuota_override is not None else c.id_cuota
     try:
@@ -495,16 +565,25 @@ def enviar_a_recaudo(c, id_cuota_override=None, banco_destino_override=None):
     if monto_num <= 0:
         return {"skipped": False, "ok": False, "data": None, "error": "El monto del comprobante es inválido o está vacío."}
 
-    banco_origen = (c.banco or "").strip().upper()
-    banco_destino = (banco_destino_override or c.banco_destino or Config.RECAUDO_BANCO_DESTINO_DEFAULT or "BCP").strip().upper()
+    banco_origen = _normalizar_banco(banco_origen_override or c.banco)
+    if not banco_origen:
+        return {"skipped": False, "ok": False, "data": None, "error": "Falta el banco origen (ej. YAPE, BCP, BBVA). Indícalo antes de aprobar."}
+    banco_destino = _normalizar_banco(banco_destino_override or c.banco_destino, default=(Config.RECAUDO_BANCO_DESTINO_DEFAULT or "BCP").upper())
+    num_op = (c.numero_operacion or "").strip()
+    if not num_op:
+        return {"skipped": False, "ok": False, "data": None, "error": "Falta el número de operación. Indícalo antes de aprobar."}
+
+    fecha_hora_op = _normalizar_fecha_hora(c.fecha_operacion)
+    mora_val = round(float(c.mora or 0.0), 2)
+    mora_payload = 0 if mora_val == 0 else mora_val
     mime = (c.mime or "image/jpeg").strip()
     img_b64 = base64.b64encode(img_bytes).decode("ascii")
 
     payload = {
         "Dni": (c.dni_estudiante or "").strip(),
         "imagen_base64": f"data:{mime};base64,{img_b64}",
-        "numero_operacion": (c.numero_operacion or "").strip(),
-        "fecha_hora_op": _normalizar_fecha_hora(c.fecha_operacion),
+        "numero_operacion": num_op,
+        "fecha_hora_op": fecha_hora_op,
         "banco_origen": banco_origen,
         "banco_destino": banco_destino,
         "tipo_banco": banco_origen,
@@ -514,11 +593,16 @@ def enviar_a_recaudo(c, id_cuota_override=None, banco_destino_override=None):
             {
                 "IdCuota": id_cuota_int,
                 "Monto": monto_num,
-                "Mora": round(float(c.mora or 0.0), 2),
+                "Mora": mora_payload,
                 "Detalle": (c.nota or "Enviado por WhatsApp").strip()[:200],
             }
         ],
     }
+    resumen_envio = (
+        f"Dni={payload['Dni']} IdCuota={id_cuota_int} Monto={monto_num} "
+        f"Op={num_op} Fecha='{fecha_hora_op}' {banco_origen}->{banco_destino} img_b64_len={len(img_b64)}"
+    )
+    logger.info("Enviando comprobante %s a recaudo (%s): %s", c.codigo, ep.url, resumen_envio)
 
     url = (ep.url or "").strip()
     metodo = (ep.metodo or "POST").strip().upper()
@@ -555,11 +639,13 @@ def enviar_a_recaudo(c, id_cuota_override=None, banco_destino_override=None):
         if isinstance(data, dict):
             msg_err = str(data.get("error") or data.get("message") or data.get("mensaje") or "").strip()
         if not msg_err:
-            msg_err = f"Recaudo respondió HTTP {r.status_code}: {(r.text or '')[:200]}"
-        logger.warning("Recaudo rechazó comprobante %s: %s", c.codigo, msg_err)
+            cuerpo = (r.text or "").strip()[:250]
+            msg_err = f"Recaudo respondió HTTP {r.status_code}" + (f": {cuerpo}" if cuerpo else f" (sin cuerpo) · Enviado: {resumen_envio}")
+        logger.warning("Recaudo rechazó comprobante %s (%s): %s", c.codigo, resumen_envio, msg_err)
         return {"skipped": False, "ok": False, "data": data, "error": msg_err}
 
     c.id_cuota = id_cuota_int
+    c.banco = banco_origen[:80]
     c.banco_destino = banco_destino[:80]
     c.id_recaudo_h = data.get("id_recaudo_h")
     c.boleta_numero = str(data.get("boleta_numero") or "")[:40]

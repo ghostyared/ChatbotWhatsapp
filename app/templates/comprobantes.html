@@ -493,7 +493,7 @@
                             {% if c.nota %}<small style="color:#8696a0;display:block;margin-top:2px;">📝 {{ c.nota }}</small>{% endif %}
                         </td>
                         <td style="font-size:12.5px;line-height:1.5;">
-                            <div>🏦 <strong>Banco:</strong> {{ c.banco or '—' }}{% if c.banco_destino %} → {{ c.banco_destino }}{% endif %}</div>
+                            <div>🏦 <strong>Origen:</strong> {{ c.banco or '—' }} · <strong>Destino:</strong> {{ c.banco_destino or 'BCP' }}</div>
                             <div>💰 <strong>Monto:</strong> <span style="color:#4ade80;font-weight:700;">{{ c.monto or '—' }}</span></div>
                             <div>🔢 <strong>N° Op:</strong> <code>{{ c.numero_operacion or '—' }}</code></div>
                             <div>🕒 <strong>Fecha:</strong> {{ c.fecha_operacion or '—' }}</div>
@@ -518,13 +518,18 @@
                         </td>
                         <td>
                             {% if c.estado == 'pendiente' %}
-                            <form class="rev-form" method="POST" action="{{ url_for('main.comprobante_revisar', cid=c.id) }}" style="flex-wrap:wrap;">
+                            <form class="rev-form" method="POST" action="{{ url_for('main.comprobante_revisar', cid=c.id) }}" style="flex-wrap:wrap;max-width:290px;">
                                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                 <input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
                                 <input type="hidden" name="accion" value="aprobar">
-                                <input type="text" name="banco_destino" value="{{ c.banco_destino or 'BCP' }}" placeholder="Banco destino" title="Banco destino (ej. BCP, BBVA)" style="width:74px;">
-                                {% if not c.id_cuota %}
-                                <input type="text" name="id_cuota" value="" placeholder="IdCuota" title="ID de cuota en Recaudo" style="width:68px;">
+                                <input type="text" name="banco_origen" value="{{ c.banco or '' }}" placeholder="Origen (YAPE/BCP)" title="Banco origen" style="width:82px;">
+                                <input type="text" name="banco_destino" value="{{ c.banco_destino or 'BCP' }}" placeholder="Destino (BCP)" title="Banco destino" style="width:82px;">
+                                <input type="text" name="id_cuota" value="{{ c.id_cuota or '' }}" placeholder="IdCuota" title="ID de cuota en Recaudo" style="width:70px;">
+                                {% if not c.numero_operacion %}
+                                <input type="text" name="numero_operacion" value="" placeholder="N° Operación" title="Número de operación" style="width:110px;">
+                                {% endif %}
+                                {% if not c.monto %}
+                                <input type="text" name="monto" value="" placeholder="Monto (350.00)" title="Monto pagado" style="width:90px;">
                                 {% endif %}
                                 <button class="btn-ok" type="submit">✔ Aprobar y Enviar Boleta</button>
                             </form><br>
