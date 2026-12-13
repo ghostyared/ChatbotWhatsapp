@@ -760,7 +760,7 @@ class UsuarioSistema(db.Model):
     rol = db.Column(db.String(20), nullable=False, default='lector')  # 'admin' o 'lector'
     activo = db.Column(db.Boolean, default=True, nullable=False)
     en_linea = db.Column(db.Boolean, default=True, nullable=False)
-    estado_presencia = db.Column(db.String(20), default='disponible', nullable=False)  # disponible | ocupado | no_molestar | desconectado
+    estado_presencia = db.Column(db.String(20), default='desconectado', nullable=False)  # disponible | ocupado | no_molestar | desconectado
     ultimo_heartbeat = db.Column(db.DateTime, nullable=True)
     empresa_id = db.Column(db.Integer, db.ForeignKey('empresas.id'), nullable=True, index=True)
     max_chats = db.Column(db.Integer, default=10, nullable=False)

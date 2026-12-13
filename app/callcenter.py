@@ -123,21 +123,20 @@ def formatear_horario_empresa(empresa_id=None):
 
 
 def estado_presencia_efectivo(u, ahora_utc=None):
-    """Devuelve el estado real del asesor considerando estado_presencia, en_linea y expiración del heartbeat."""
+    """Devuelve el estado real del asesor: solo está en línea si tiene sesión activa (heartbeat reciente)."""
     if not u or not u.activo:
         return "desconectado"
     est = (getattr(u, "estado_presencia", None) or "").strip().lower()
-    if est not in ESTADOS_PRESENCIA:
-        est = "disponible" if getattr(u, "en_linea", False) else "desconectado"
-    if est == "desconectado":
+    if est not in ESTADOS_PRESENCIA or est == "desconectado":
+        return "desconectado"
+    hb = getattr(u, "ultimo_heartbeat", None)
+    if hb is None:
+        return "desconectado"
+    now = ahora_utc or utcnow()
+    if (now - hb).total_seconds() > HEARTBEAT_TTL_SECONDS:
         return "desconectado"
     if not getattr(u, "en_linea", True) and est == "disponible":
         return "no_molestar"
-    hb = getattr(u, "ultimo_heartbeat", None)
-    if hb is not None:
-        now = ahora_utc or utcnow()
-        if (now - hb).total_seconds() > HEARTBEAT_TTL_SECONDS:
-            return "desconectado"
     return est
 
 

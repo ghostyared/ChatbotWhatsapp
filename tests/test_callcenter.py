@@ -76,6 +76,13 @@ def test_presencia_4_estados_heartbeat_y_horarios_lunes_domingo(app, client):
         assert disp2["modo"] == "fuera_horario"
         assert disp2["cantidad_disponibles"] == 0
 
+        # Un usuario recién creado que nunca ha iniciado sesión (ultimo_heartbeat=None) DEBE verse desconectado
+        fantasma = UsuarioSistema(username="nunca_entro", nombre_completo="Sin Sesión", rol="callcenter", activo=True, en_linea=True)
+        fantasma.set_password("AsesorPass123!")
+        db.session.add(fantasma)
+        db.session.commit()
+        assert callcenter.estado_presencia_efectivo(fantasma) == "desconectado"
+
 
 def test_callcenter_tomar_bloqueo_transferir_liberar_y_metricas(app, sent):
     tel = "51988776655"
