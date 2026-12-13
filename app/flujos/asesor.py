@@ -270,10 +270,13 @@ def _finalizar_registro(ctx, d, nombre_lead, detalle, dni="", nombres="", patern
 
 def iniciar(ctx):
     from ..callcenter import evaluar_disponibilidad
+    from ..models import Empresa
     disp = evaluar_disponibilidad(ctx.usu.empresa_id)
     # Presencia Primero: si hay asesores 'callcenter' en 🟢 Disponible (ej. campaña fuerte fuera de horario), atendemos en vivo
     cc_verdes = [a for a in disp["disponibles"] if a["rol"] == "callcenter"]
-    en_hor = en_horario_atencion() and disp["en_horario"]
+    emp = db.session.get(Empresa, ctx.usu.empresa_id) if ctx.usu.empresa_id else None
+    tiene_horario_emp = bool(emp and (emp.horario_json or "").strip())
+    en_hor = disp["en_horario"] if tiene_horario_emp else en_horario_atencion()
     if not cc_verdes and not en_hor:
         estado.iniciar(ctx.tel, "asesor", "franja", {"fuera_horario": True})
         horario_txt = disp["horario_texto"] or f"{Config.ATENCION_HORA_INICIO:02d}:00 a {Config.ATENCION_HORA_FIN:02d}:00"

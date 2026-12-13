@@ -77,7 +77,7 @@ def test_presencia_4_estados_heartbeat_y_horarios_lunes_domingo(app, client):
         assert disp2["cantidad_disponibles"] == 0
 
 
-def test_callcenter_tomar_bloqueo_transferir_liberar_y_metricas(app, client, sent):
+def test_callcenter_tomar_bloqueo_transferir_liberar_y_metricas(app, sent):
     tel = "51988776655"
     with app.app_context():
         _crear_asesor("asesor1", "Piero Cruz", estado="disponible")
@@ -89,74 +89,65 @@ def test_callcenter_tomar_bloqueo_transferir_liberar_y_metricas(app, client, sen
         db.session.add(Mensaje(telefono=tel, nombre="Mamá Ana", contenido="Quiero hablar con un asesor", direccion="ENTRADA"))
         db.session.commit()
 
+    # Dos sesiones simultáneas reales: Asesor 1 y Asesor 2 conectados al mismo tiempo
+    c1 = app.test_client()
+    c2 = app.test_client()
+
     # 1. Asesor 1 inicia sesión, ve alerta en /api/cola_alertas y TOMA el chat
-    login(client, "asesor1", "AsesorPass123!")
-    r_alerta = client.get("/api/cola_alertas")
+    login(c1, "asesor1", "AsesorPass123!")
+    r_alerta = c1.get("/api/cola_alertas")
     assert r_alerta.status_code == 200
     d_alerta = r_alerta.get_json()
     assert d_alerta["en_cola_count"] == 1 and d_alerta["en_cola"][0]["tel"] == tel
 
-    tok1 = csrf_de(client, f"/monitor/{tel}")
-    r_tomar = client.post(f"/api/chat/{tel}/tomar", headers={"X-CSRFToken": tok1})
+    tok1 = csrf_de(c1, f"/monitor/{tel}")
+    r_tomar = c1.post(f"/api/chat/{tel}/tomar", headers={"X-CSRFToken": tok1})
     assert r_tomar.status_code == 200
     assert r_tomar.get_json()["asignado_a"] == "asesor1"
 
     # Asesor 1 envía mensaje -> se guarda etiquetado con '👤 Piero Cruz'
-    r_msg1 = client.post(
+    r_msg1 = c1.post(
         f"/api/send_message/{tel}",
         json={"mensaje": "Hola Ana, te saluda Piero"},
         headers={"X-CSRFToken": tok1},
     )
     assert r_msg1.status_code == 200
 
-    # 2. Asesor 2 intenta tomar o escribir en el mismo chat -> BLOQUEADO (409 / 403)
-    client.get("/logout")
-    login(client, "asesor2", "AsesorPass123!")
-    tok2 = csrf_de(client, f"/monitor/{tel}")
-    assert client.post(f"/api/chat/{tel}/tomar", headers={"X-CSRFToken": tok2}).status_code == 409
-    assert client.post(
+    # 2. Asesor 2 (en su propia sesión) intenta tomar o escribir en el mismo chat -> BLOQUEADO (409 / 403)
+    login(c2, "asesor2", "AsesorPass123!")
+    tok2 = csrf_de(c2, f"/monitor/{tel}")
+    assert c2.post(f"/api/chat/{tel}/tomar", headers={"X-CSRFToken": tok2}).status_code == 409
+    assert c2.post(
         f"/api/send_message/{tel}",
         json={"mensaje": "Intento invadir chat"},
         headers={"X-CSRFToken": tok2},
     ).status_code == 403
     # Historial sí es público y puede ver que pertenece a asesor1 (puede_escribir=False)
-    upd = client.get(f"/api/chat_updates/{tel}").get_json()
+    upd = c2.get(f"/api/chat_updates/{tel}").get_json()
     assert upd["puede_escribir"] is False
     assert any("Piero Cruz" in m["nombre"] for m in upd["mensajes"])
 
     # 3. Asesor 1 transfiere el chat a Asesor 2 (que está 🟢 Disponible)
-    # Primero marcamos a asesor2 como disponible (sin hacer logout que lo desconecta)
-    with app.app_context():
-        a2 = UsuarioSistema.query.filter_by(username="asesor2").first()
-        a2.estado_presencia = "disponible"
-        a2.en_linea = True
-        a2.ultimo_heartbeat = utcnow()
-        db.session.commit()
-
-    login(client, "asesor1", "AsesorPass123!")
-    tok1b = csrf_de(client, f"/monitor/{tel}")
     sent.clear()
-    r_tr = client.post(
+    r_tr = c1.post(
         f"/api/chat/{tel}/transferir",
         json={"destino": "asesor2", "nota": "Consulta de traslado", "notificar_cliente": True},
-        headers={"X-CSRFToken": tok1b},
+        headers={"X-CSRFToken": tok1},
     )
     assert r_tr.status_code == 200
     assert any("María Gómez" in str(m) for m in sent)
 
     # 4. Ahora Asesor 2 escribe y luego FINALIZA/LIBERA devolviendo a EVO con CSAT
-    login(client, "asesor2", "AsesorPass123!")
-    tok2b = csrf_de(client, f"/monitor/{tel}")
-    assert client.post(
+    assert c2.post(
         f"/api/send_message/{tel}",
         json={"mensaje": "Hola Ana, continúa María contigo"},
-        headers={"X-CSRFToken": tok2b},
+        headers={"X-CSRFToken": tok2},
     ).status_code == 200
     sent.clear()
-    r_lib = client.post(
+    r_lib = c2.post(
         f"/api/chat/{tel}/liberar",
         json={"nota": "Caso resuelto", "enviar_csat": True},
-        headers={"X-CSRFToken": tok2b},
+        headers={"X-CSRFToken": tok2},
     )
     assert r_lib.status_code == 200
     assert any("csat:5" in str(m) for m in sent)
