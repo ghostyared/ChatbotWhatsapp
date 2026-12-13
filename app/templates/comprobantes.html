@@ -486,11 +486,14 @@
                         </td>
                         <td>
                             <div><strong>{{ c.periodo_nombre or '—' }}</strong></div>
-                            <div style="color:#fbbf24;font-size:12.5px;margin-top:2px;">{{ c.cuota_nombre or '—' }}</div>
+                            <div style="color:#fbbf24;font-size:12.5px;margin-top:2px;">
+                                {{ c.cuota_nombre or '—' }}
+                                {% if c.id_cuota %}<code style="color:#8696a0;font-size:11px;">(ID {{ c.id_cuota }})</code>{% endif %}
+                            </div>
                             {% if c.nota %}<small style="color:#8696a0;display:block;margin-top:2px;">📝 {{ c.nota }}</small>{% endif %}
                         </td>
                         <td style="font-size:12.5px;line-height:1.5;">
-                            <div>🏦 <strong>Banco:</strong> {{ c.banco or '—' }}</div>
+                            <div>🏦 <strong>Banco:</strong> {{ c.banco or '—' }}{% if c.banco_destino %} → {{ c.banco_destino }}{% endif %}</div>
                             <div>💰 <strong>Monto:</strong> <span style="color:#4ade80;font-weight:700;">{{ c.monto or '—' }}</span></div>
                             <div>🔢 <strong>N° Op:</strong> <code>{{ c.numero_operacion or '—' }}</code></div>
                             <div>🕒 <strong>Fecha:</strong> {{ c.fecha_operacion or '—' }}</div>
@@ -500,15 +503,30 @@
                                 <i class="fa-solid fa-file-image"></i> Ver ({{ (c.tamano / 1024)|round|int }} KB)
                             </a>
                             {% if c.duplicado %}<span class="dup-flag" title="Archivo o número de operación duplicado">DUPLICADO</span>{% endif %}
+                            {% if c.pdf_url %}
+                            <div style="margin-top:4px;">
+                                <a href="{{ c.pdf_url }}" target="_blank" rel="noopener" style="color:#53bdeb;font-size:12px;font-weight:700;">
+                                    <i class="fa-solid fa-file-pdf"></i> {{ c.boleta_numero or 'Boleta PDF' }}
+                                </a>
+                            </div>
+                            {% endif %}
                         </td>
-                        <td><span class="badge-estado estado-{{ c.estado }}">{{ c.estado|capitalize }}</span></td>
+                        <td>
+                            <span class="badge-estado estado-{{ c.estado }}">{{ c.estado|capitalize }}</span>
+                            {% if c.boleta_numero %}<div style="font-size:11.5px;color:#4ade80;margin-top:4px;font-weight:700;">🧾 {{ c.boleta_numero }}</div>{% endif %}
+                            {% if c.recaudo_estado %}<div style="font-size:10.5px;color:#8696a0;">{{ c.recaudo_estado }}</div>{% endif %}
+                        </td>
                         <td>
                             {% if c.estado == 'pendiente' %}
-                            <form class="rev-form" method="POST" action="{{ url_for('main.comprobante_revisar', cid=c.id) }}">
+                            <form class="rev-form" method="POST" action="{{ url_for('main.comprobante_revisar', cid=c.id) }}" style="flex-wrap:wrap;">
                                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                 <input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
                                 <input type="hidden" name="accion" value="aprobar">
-                                <button class="btn-ok" type="submit">✔ Aprobar</button>
+                                <input type="text" name="banco_destino" value="{{ c.banco_destino or 'BCP' }}" placeholder="Banco destino" title="Banco destino (ej. BCP, BBVA)" style="width:74px;">
+                                {% if not c.id_cuota %}
+                                <input type="text" name="id_cuota" value="" placeholder="IdCuota" title="ID de cuota en Recaudo" style="width:68px;">
+                                {% endif %}
+                                <button class="btn-ok" type="submit">✔ Aprobar y Enviar Boleta</button>
                             </form><br>
                             <form class="rev-form" method="POST" action="{{ url_for('main.comprobante_revisar', cid=c.id) }}">
                                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -518,7 +536,7 @@
                                 <button class="btn-no" type="submit">✖ Rechazar</button>
                             </form>
                             {% else %}
-                            <small style="color:#8696a0;">por <strong>{{ c.revisado_por }}</strong><br>{{ c.revisado_en|localtime }}{% if c.motivo %}<br>«{{ c.motivo }}»{% endif %}</small>
+                            <small style="color:#8696a0;">por <strong>{{ c.revisado_por }}</strong><br>{{ c.revisado_en|localtime }}{% if c.id_recaudo_h %}<br>Recaudo #{{ c.id_recaudo_h }}{% endif %}{% if c.motivo %}<br>«{{ c.motivo }}»{% endif %}</small>
                             {% endif %}
                         </td>
                     </tr>

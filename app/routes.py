@@ -1306,13 +1306,29 @@ def comprobante_archivo(cid):
 @main.route('/admin/comprobantes/<int:cid>/revisar', methods=['POST'])
 @contabilidad_required
 def comprobante_revisar(cid):
+    from .flujos.comprobante import enviar_a_recaudo, enviar_boleta_whatsapp
     c = db.get_or_404(Comprobante, cid)
     destino = _destino_seguro(request.form.get('next', ''))
     accion = request.form.get('accion')
     motivo = (request.form.get('motivo') or '').strip()[:300]
+    recaudo_res = None
     if accion == 'aprobar':
+        id_cuota_form = (request.form.get('id_cuota') or '').strip()
+        banco_dest_form = (request.form.get('banco_destino') or '').strip().upper()
+        recaudo_res = enviar_a_recaudo(
+            c,
+            id_cuota_override=int(id_cuota_form) if id_cuota_form.isdigit() else None,
+            banco_destino_override=banco_dest_form or None,
+        )
+        if not recaudo_res["ok"]:
+            flash(f'No se pudo registrar {c.codigo} en Recaudo: {recaudo_res["error"]}', 'danger')
+            return redirect(destino)
         c.estado, c.motivo = 'aprobado', None
-        aviso = f"✅ Tu comprobante *{c.codigo}* fue validado por el área contable. ¡Gracias!"
+        intranet = (Config.INTRANET_URL or "https://intranet.mariategui.edu.pe").replace("https://", "").replace("http://", "").rstrip("/")
+        aviso = (
+            f"✅ Tu comprobante *{c.codigo}* fue validado por el área contable. ¡Gracias!\n"
+            f"🌐 Puedes consultar tus comprobantes en *{intranet}*."
+        )
     elif accion == 'rechazar':
         if not motivo:
             flash('Indica el motivo del rechazo para avisar al usuario.', 'danger')
@@ -1326,13 +1342,18 @@ def comprobante_revisar(cid):
     db.session.commit()
     if accion == 'aprobar':
         disparar_evento('comprobante.approved', {
-            "id": c.id, "codigo": c.codigo, "dni": c.dni_estudiante, "telefono": c.telefono, "revisado_por": g.user.username,
+            "id": c.id, "codigo": c.codigo, "dni": c.dni_estudiante, "telefono": c.telefono,
+            "revisado_por": g.user.username, "boleta_numero": c.boleta_numero or "", "id_recaudo_h": c.id_recaudo_h,
         })
-    resp = enviar_texto(c.telefono, aviso)
-    if resp is not None and resp.status_code == 200:
-        flash(f'{c.codigo} {c.estado}. Se notificó al usuario por WhatsApp.', 'success')
+    if accion == 'aprobar' and recaudo_res and not recaudo_res.get("skipped") and recaudo_res.get("data"):
+        resp = enviar_boleta_whatsapp(c, recaudo_res["data"])
     else:
-        flash(f'{c.codigo} {c.estado}, pero NO se pudo avisar por WhatsApp (¿pasaron más de 24 h desde su último mensaje?).', 'warning')
+        resp = enviar_texto(c.telefono, aviso)
+    boleta_txt = f" · Boleta {c.boleta_numero}" if c.boleta_numero else ""
+    if resp is not None and resp.status_code == 200:
+        flash(f'{c.codigo} {c.estado}{boleta_txt}. Se notificó al usuario por WhatsApp.', 'success')
+    else:
+        flash(f'{c.codigo} {c.estado}{boleta_txt}, pero NO se pudo avisar por WhatsApp (¿pasaron más de 24 h desde su último mensaje?).', 'warning')
     return redirect(destino)
 
 

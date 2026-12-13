@@ -6,15 +6,20 @@ Flujo guiado de envío de comprobante de pago:
   4. Imagen JPG/JPEG únicamente (NO PDF) -> analiza con IA multimodal (Número de Operación, Fecha/Hora, Banco, Monto)
   5. Si falta algún dato obligatorio, rechaza con detalle; si cumple todo, guarda en BD para contabilidad.
 """
+import base64
 import hashlib
+import json
 import logging
 import os
+import re
 import uuid
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from config import Config
 from .. import endpoints_client as ep_cli, ia_gemini
 from ..models import Comprobante, RespuestaBot, db
-from ..services import MediaError, descargar_media, enviar_botones, enviar_lista, enviar_texto
+from ..services import MediaError, descargar_media, enviar_botones, enviar_documento, enviar_lista, enviar_texto, subir_media
 from . import estado
 
 logger = logging.getLogger(__name__)
@@ -43,6 +48,58 @@ def _pick_ci(d, *claves, default=None):
         if v is not None and str(v).strip() != "":
             return v
     return default
+
+
+def _parse_monto(valor):
+    """Convierte 'S/ 350.00', '350,50' o float/int en float redondeado a 2 decimales."""
+    if isinstance(valor, (int, float)):
+        return round(float(valor), 2)
+    txt = str(valor or "").strip()
+    if not txt:
+        return 0.0
+    m = re.search(r"(\d[\d,\.]*)", txt)
+    if not m:
+        return 0.0
+    num = m.group(1)
+    if "," in num and "." in num:
+        num = num.replace(",", "")
+    elif "," in num:
+        partes = num.split(",")
+        num = num.replace(",", ".") if len(partes[-1]) in (1, 2) else num.replace(",", "")
+    try:
+        return round(float(num), 2)
+    except ValueError:
+        return 0.0
+
+
+def _normalizar_fecha_hora(valor):
+    """Normaliza fechas de vouchers peruanos a 'YYYY-MM-DD HH:MM:SS' para SubirComprobante.php."""
+    txt = re.sub(r"\s+", " ", str(valor or "").strip())
+    if not txt:
+        return datetime.now(ZoneInfo(Config.APP_TIMEZONE)).strftime("%Y-%m-%d %H:%M:%S")
+    txt_norm = txt.replace("a. m.", "AM").replace("p. m.", "PM").replace("a.m.", "AM").replace("p.m.", "PM")
+    formatos = (
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%d %H:%M",
+        "%d/%m/%Y %H:%M:%S",
+        "%d/%m/%Y %H:%M",
+        "%d-%m-%Y %H:%M:%S",
+        "%d-%m-%Y %H:%M",
+        "%d/%m/%Y %I:%M:%S %p",
+        "%d/%m/%Y %I:%M %p",
+        "%d-%m-%Y %I:%M %p",
+        "%Y/%m/%d %H:%M:%S",
+        "%Y/%m/%d %H:%M",
+        "%d/%m/%Y",
+        "%Y-%m-%d",
+    )
+    for fmt in formatos:
+        try:
+            dt = datetime.strptime(txt_norm, fmt)
+            return dt.strftime("%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            continue
+    return datetime.now(ZoneInfo(Config.APP_TIMEZONE)).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _extraer_cuotas_pendientes(data):
@@ -78,11 +135,20 @@ def _extraer_cuotas_pendientes(data):
             it, "nombrecuota", "concepto", "descripcion", "nombreconcepto", "cuota", "detalle", "mes", "tipopago",
             default=f"Cuota {idx}",
         )).strip()
+        id_cuota_raw = _pick_ci(it, "idcuota", "id_cuota", "idcuotapago", "id")
+        try:
+            id_cuota = int(id_cuota_raw) if id_cuota_raw is not None and str(id_cuota_raw).strip().isdigit() else None
+        except (TypeError, ValueError):
+            id_cuota = None
         monto = _pick_ci(it, "deudapendiente", "montocancelar", "montopendiente", "montopagar", "saldo", "monto", "importe", "deuda", "total", default="")
+        mora_raw = _pick_ci(it, "mora", "montomora", "interes", default=0)
+        mora_num = _parse_monto(mora_raw)
         venc = str(_pick_ci(it, "fechafinalpago", "fechavencimiento", "fecha_vencimiento", "vencimiento", default="")).strip()[:10]
         pendientes.append({
+            "id_cuota": id_cuota,
             "concepto": concepto[:120],
             "monto": f"{moneda} {monto}" if str(monto).strip() else "",
+            "mora": mora_num,
             "vencimiento": venc,
             "estado": est_txt,
         })
@@ -228,7 +294,12 @@ def continuar(ctx, st):
                 sel_c = None
             if sel_c:
                 cuota_txt = f"{sel_c['concepto']} ({sel_c['monto']})".strip(" ()")
-                estado.avanzar(st, "archivo", cuota_nombre=cuota_txt[:120])
+                estado.avanzar(
+                    st, "archivo",
+                    cuota_nombre=cuota_txt[:120],
+                    id_cuota=sel_c.get("id_cuota"),
+                    mora=sel_c.get("mora", 0.0),
+                )
                 _pedir_imagen(ctx, cuota_txt=cuota_txt)
                 return True
         enviar_texto(ctx.tel, "Selecciona la *cuota pendiente* de la lista (o escribe *cancelar*).")
@@ -352,10 +423,13 @@ def _guardar(ctx, st):
         estudiante_nombre=(d.get("estudiante_nombre") or "")[:160],
         periodo_nombre=(d.get("periodo_nombre") or "")[:120],
         cuota_nombre=(d.get("cuota_nombre") or "")[:120],
+        id_cuota=d.get("id_cuota"),
+        mora=float(d.get("mora") or 0.0),
         monto=datos_voucher["monto"][:40],
         numero_operacion=num_op[:80],
         fecha_operacion=datos_voucher["fecha_operacion"][:60],
         banco=datos_voucher["banco"][:80],
+        banco_destino=(Config.RECAUDO_BANCO_DESTINO_DEFAULT or "BCP")[:80],
         archivo=nombre_archivo,
         mime=mime,
         tamano=len(data),
@@ -385,3 +459,160 @@ def _guardar(ctx, st):
         [("comp_sin_nota", "✅ Enviar sin nota")],
     )
     return True
+
+
+def _leer_bytes_comprobante(c):
+    """Devuelve los bytes de la imagen del comprobante (desde BD o desde disco)."""
+    if c.contenido:
+        return bytes(c.contenido)
+    ruta = os.path.join(Config.COMPROBANTES_DIR, os.path.basename(c.archivo or ""))
+    if os.path.isfile(ruta):
+        with open(ruta, "rb") as f:
+            return f.read()
+    return None
+
+
+def enviar_a_recaudo(c, id_cuota_override=None, banco_destino_override=None):
+    """Envía el comprobante aprobado al endpoint SubirComprobante.php (clave 'registrar_comprobante').
+    Si el endpoint no está activo, devuelve {'skipped': True, 'ok': True} para no bloquear aprobaciones locales."""
+    ep = ep_cli.obtener_endpoint("registrar_comprobante", solo_activo=True)
+    if not ep or not (ep.url or "").strip():
+        return {"skipped": True, "ok": True, "data": None, "error": ""}
+
+    img_bytes = _leer_bytes_comprobante(c)
+    if not img_bytes:
+        return {"skipped": False, "ok": False, "data": None, "error": "No se encontró el archivo de imagen del comprobante."}
+
+    id_cuota = id_cuota_override if id_cuota_override is not None else c.id_cuota
+    try:
+        id_cuota_int = int(id_cuota) if id_cuota not in (None, "") else 0
+    except (TypeError, ValueError):
+        id_cuota_int = 0
+    if id_cuota_int <= 0:
+        return {"skipped": False, "ok": False, "data": None, "error": "Falta el IdCuota de la cuota a pagar. Indícalo antes de aprobar."}
+
+    monto_num = _parse_monto(c.monto)
+    if monto_num <= 0:
+        return {"skipped": False, "ok": False, "data": None, "error": "El monto del comprobante es inválido o está vacío."}
+
+    banco_origen = (c.banco or "").strip().upper()
+    banco_destino = (banco_destino_override or c.banco_destino or Config.RECAUDO_BANCO_DESTINO_DEFAULT or "BCP").strip().upper()
+    mime = (c.mime or "image/jpeg").strip()
+    img_b64 = base64.b64encode(img_bytes).decode("ascii")
+
+    payload = {
+        "Dni": (c.dni_estudiante or "").strip(),
+        "imagen_base64": f"data:{mime};base64,{img_b64}",
+        "numero_operacion": (c.numero_operacion or "").strip(),
+        "fecha_hora_op": _normalizar_fecha_hora(c.fecha_operacion),
+        "banco_origen": banco_origen,
+        "banco_destino": banco_destino,
+        "tipo_banco": banco_origen,
+        "telefono_whatsapp": (c.telefono or "").strip(),
+        "incluir_pdf_base64": True,
+        "items": [
+            {
+                "IdCuota": id_cuota_int,
+                "Monto": monto_num,
+                "Mora": round(float(c.mora or 0.0), 2),
+                "Detalle": (c.nota or "Enviado por WhatsApp").strip()[:200],
+            }
+        ],
+    }
+
+    url = (ep.url or "").strip()
+    metodo = (ep.metodo or "POST").strip().upper()
+    timeout = int(ep.timeout or 20)
+    headers = {"Accept": "application/json", "Content-Type": "application/json"}
+    if ep.headers_json:
+        try:
+            extra = json.loads(ep.headers_json)
+            if isinstance(extra, dict):
+                for k, v in extra.items():
+                    headers[str(k)] = str(v)
+        except ValueError:
+            pass
+    from ..crypto import descifrar_token
+    token = descifrar_token(ep.token or "") or ep_cli._token_env_para(url)
+    auth_header = (ep.auth_header or "Authorization").strip()
+    auth_scheme = (ep.auth_scheme or "").strip()
+    if token and auth_header:
+        headers[auth_header] = f"{auth_scheme} {token}".strip() if auth_scheme else token
+
+    try:
+        r = ep_cli.requests.request(metodo, url, json=payload, headers=headers, timeout=timeout)
+    except Exception as e:
+        logger.error("Error de red enviando comprobante %s a recaudo: %s", c.codigo, e)
+        return {"skipped": False, "ok": False, "data": None, "error": f"Error de conexión con recaudo: {e}"}
+
+    try:
+        data = r.json()
+    except ValueError:
+        data = None
+
+    if r.status_code != 200 or not isinstance(data, dict) or not data.get("success"):
+        msg_err = ""
+        if isinstance(data, dict):
+            msg_err = str(data.get("error") or data.get("message") or data.get("mensaje") or "").strip()
+        if not msg_err:
+            msg_err = f"Recaudo respondió HTTP {r.status_code}: {(r.text or '')[:200]}"
+        logger.warning("Recaudo rechazó comprobante %s: %s", c.codigo, msg_err)
+        return {"skipped": False, "ok": False, "data": data, "error": msg_err}
+
+    c.id_cuota = id_cuota_int
+    c.banco_destino = banco_destino[:80]
+    c.id_recaudo_h = data.get("id_recaudo_h")
+    c.boleta_numero = str(data.get("boleta_numero") or "")[:40]
+    c.recaudo_hash = str(data.get("hash") or "")[:80]
+    c.pdf_url = str(data.get("pdf_url") or "")[:500]
+    c.voucher_url = str(data.get("voucher_url") or "")[:500]
+    c.recaudo_estado = str(data.get("estado_texto") or "")[:40]
+    if data.get("estudiante") and not c.estudiante_nombre:
+        c.estudiante_nombre = str(data["estudiante"])[:160]
+    logger.info(
+        "Comprobante %s registrado en recaudo: boleta=%s id_recaudo_h=%s",
+        c.codigo, c.boleta_numero, c.id_recaudo_h,
+    )
+    return {"skipped": False, "ok": True, "data": data, "error": ""}
+
+
+def enviar_boleta_whatsapp(c, recaudo_data):
+    """Envía la boleta PDF (decodificando pdf_base64 -> subir_media -> enviar_documento) por WhatsApp
+    e indica al usuario que puede consultar sus comprobantes en intranet.mariategui.edu.pe."""
+    intranet = (Config.INTRANET_URL or "https://intranet.mariategui.edu.pe").replace("https://", "").replace("http://", "").rstrip("/")
+    boleta = str((recaudo_data or {}).get("boleta_numero") or c.boleta_numero or "").strip()
+    est = str((recaudo_data or {}).get("estudiante") or c.estudiante_nombre or "").strip()
+    total = (recaudo_data or {}).get("total_monto")
+    pdf_nombre = str((recaudo_data or {}).get("pdf_nombre_archivo") or (f"{boleta}.pdf" if boleta else f"{c.codigo}.pdf")).strip()
+    pdf_b64 = str((recaudo_data or {}).get("pdf_base64") or "").strip()
+    pdf_url = str((recaudo_data or {}).get("pdf_url") or c.pdf_url or "").strip()
+
+    lineas = [f"✅ ¡Tu pago (*{c.codigo}*) fue aprobado y registrado correctamente!"]
+    if boleta:
+        lineas.append(f"🧾 *Boleta:* {boleta}")
+    if est:
+        lineas.append(f"👤 *Estudiante:* {est}")
+    if total not in (None, ""):
+        lineas.append(f"💰 *Monto:* S/ {total}")
+    lineas.append(f"\n🌐 También puedes consultar todos tus comprobantes y boletas en *{intranet}*")
+    caption = "\n".join(lineas)
+
+    # 1) Prioridad: decodificar pdf_base64 y subirlo a Meta Media API
+    if pdf_b64:
+        try:
+            if "," in pdf_b64 and pdf_b64.lower().startswith("data:"):
+                pdf_b64 = pdf_b64.split(",", 1)[1]
+            pdf_bytes = base64.b64decode(pdf_b64)
+            if pdf_bytes:
+                media_id = subir_media(pdf_bytes, "application/pdf", pdf_nombre)
+                if media_id:
+                    return enviar_documento(c.telefono, media_id=media_id, filename=pdf_nombre, caption=caption)
+        except Exception as e:
+            logger.warning("No se pudo decodificar/subir pdf_base64 de %s: %s", c.codigo, e)
+
+    # 2) Respaldo: enviar por URL HTTPS si el recaudo devolvió pdf_url
+    if pdf_url.startswith("https://"):
+        return enviar_documento(c.telefono, url=pdf_url, filename=pdf_nombre, caption=caption)
+
+    # 3) Último respaldo: enviar confirmación de texto con link a la intranet
+    return enviar_texto(c.telefono, caption)

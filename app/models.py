@@ -119,10 +119,19 @@ class Comprobante(db.Model):
     estudiante_nombre = db.Column(db.String(160))
     periodo_nombre = db.Column(db.String(120))
     cuota_nombre = db.Column(db.String(120))
+    id_cuota = db.Column(db.Integer, nullable=True)
+    mora = db.Column(db.Float, default=0.0)
     monto = db.Column(db.String(40))
     numero_operacion = db.Column(db.String(80), index=True)
     fecha_operacion = db.Column(db.String(60))
     banco = db.Column(db.String(80))
+    banco_destino = db.Column(db.String(80), default='')
+    id_recaudo_h = db.Column(db.Integer, nullable=True)
+    boleta_numero = db.Column(db.String(40), default='')
+    recaudo_hash = db.Column(db.String(80), default='')
+    pdf_url = db.Column(db.String(500), default='')
+    voucher_url = db.Column(db.String(500), default='')
+    recaudo_estado = db.Column(db.String(40), default='')
     archivo = db.Column(db.String(80), nullable=False)       # nombre del archivo (uuid + extensión)
     contenido = db.deferred(db.Column(db.LargeBinary))       # bytes del comprobante cuando COMPROBANTE_ALMACEN=bd
     mime = db.Column(db.String(60))
@@ -506,17 +515,17 @@ class ApiEndpoint(db.Model):
             ),
             dict(
                 clave="registrar_comprobante",
-                nombre="Registrar Comprobante en Caja/Facturación",
-                descripcion="Opcional: sincroniza comprobantes recibidos por WhatsApp con el sistema financiero y devuelve numero_ticket.",
+                nombre="Subir Comprobante a Recaudo (SubirComprobante.php)",
+                descripcion="Al aprobar un comprobante en /admin/comprobantes, lo envía al sistema de recaudo y reenvía la boleta PDF al WhatsApp del usuario.",
                 metodo="POST",
-                url=f"{base_url}/api/v1/estudiantes/comprobantes" if base_url else "",
+                url=f"{base_url}/SubirComprobante.php" if base_url else "https://api.mariategui.edu.pe/SubirComprobante.php",
                 auth_header=Config.ACAD_AUTH_HEADER or "Authorization",
                 auth_scheme=Config.ACAD_AUTH_SCHEME or "Bearer",
                 token=tok,
                 headers_json='{"Content-Type": "application/json"}',
-                body_template='{\n  "dni": "{dni}",\n  "empresa_id": {empresa_id},\n  "codigo_comprobante": "{codigo}",\n  "telefono": "{telefono}",\n  "nota": "{nota}"\n}',
-                timeout=10,
-                activo=False,
+                body_template='{\n  "Dni": "{dni}",\n  "incluir_pdf_base64": true\n}',
+                timeout=20,
+                activo=bool(base_url),
             ),
             dict(
                 clave="agendar_cita",
@@ -551,6 +560,20 @@ class ApiEndpoint(db.Model):
             existente = ApiEndpoint.query.filter_by(clave=item["clave"]).first()
             if not existente:
                 db.session.add(ApiEndpoint(**item))
+            elif (
+                item["clave"] == "registrar_comprobante"
+                and not existente.activo
+                and not existente.actualizado_por
+                and ("/api/v1/estudiantes/comprobantes" in (existente.url or "") or not existente.url)
+            ):
+                existente.nombre = item["nombre"]
+                existente.descripcion = item["descripcion"]
+                existente.url = item["url"]
+                existente.body_template = item["body_template"]
+                existente.timeout = item["timeout"]
+                existente.activo = item["activo"]
+                if not existente.token and tok:
+                    existente.token = tok
             elif (
                 item["clave"] == "consultar_notas"
                 and not existente.activo

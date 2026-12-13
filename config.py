@@ -148,6 +148,8 @@ class Config:
     COMPROBANTES_DIR = _str("COMPROBANTES_DIR", "/app/data/comprobantes")
     COMPROBANTE_MAX_MB = _int("COMPROBANTE_MAX_MB", 5)
     COMPROBANTE_ALMACEN = _str("COMPROBANTE_ALMACEN", "bd").lower()      # bd = en PostgreSQL (con los respaldos de la BD) | disco = carpeta/volumen
+    INTRANET_URL = _str("INTRANET_URL", "https://intranet.mariategui.edu.pe")
+    RECAUDO_BANCO_DESTINO_DEFAULT = _str("RECAUDO_BANCO_DESTINO_DEFAULT", "BCP")
 
     # --- CATÁLOGO DE SEDES (API propia: sedes, precios, vacantes, aulas) ---
     CAT_API_URL = _str("CAT_API_URL").rstrip("/")

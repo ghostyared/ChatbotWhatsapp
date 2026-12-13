@@ -1,9 +1,10 @@
-"""Tests del flujo inteligente de Comprobantes: PeriodosEstudiante -> Cuotas Pendientes -> Solo JPG -> Análisis IA -> /admin/comprobantes."""
+"""Tests del flujo inteligente de Comprobantes: PeriodosEstudiante -> Cuotas Pendientes -> Solo JPG -> Análisis IA -> /admin/comprobantes -> SubirComprobante.php + Boleta PDF."""
+import base64
 import app.flujos.comprobante as comp_mod
 from app import bot_logic, endpoints_client as ep_cli, ia_gemini
 from app.models import ApiEndpoint, Comprobante, db
 from config import Config
-from tests.conftest import login
+from tests.conftest import csrf_de, login
 
 
 class _FakeResp:
@@ -116,3 +117,151 @@ def test_comprobante_periodos_cuotas_pendientes_solo_jpg_y_analisis_ia(app, clie
     html = client.get("/admin/comprobantes").get_data(as_text=True)
     for dato in ("Antonela Riofrio", "2026-I", "Pensión Marzo", "BCP", "S/ 480.00", "00458912", "02/12/2026 10:15", "cuenta de la mamá"):
         assert dato in html
+
+
+def test_aprobar_comprobante_sube_a_recaudo_y_envia_boleta_pdf_whatsapp(app, client, sent, monkeypatch):
+    jpg_bytes = b"\xff\xd8\xff\xe0" + b"FAKE_JPEG_VOUCHER_RECAUDO"
+    fake_pdf = b"%PDF-1.4\n%Boleta B001-00004704\n%%EOF"
+    fake_pdf_b64 = base64.b64encode(fake_pdf).decode("ascii")
+    recaudo_calls = []
+    media_uploads = []
+
+    def fake_req(method, url, **kw):
+        if "SubirComprobante.php" in url:
+            recaudo_calls.append({"method": method, "url": url, "json": kw.get("json")})
+            return _FakeResp(200, {
+                "success": True,
+                "hash": "a1b2c3d4-test",
+                "id_recaudo_h": 13275,
+                "boleta_numero": "B001-00004704",
+                "id_estudiante": 1658,
+                "estudiante": "PEREZ GOMEZ JUAN",
+                "dni": "78744420",
+                "id_empresa": 45693,
+                "empresa": "Colegio Mariategui Inicial",
+                "total_monto": 350,
+                "id_banco_origen": 3,
+                "id_banco_destino": 3,
+                "numero_operacion": "004589123",
+                "fecha_hora_op": "2026-12-13 14:35:00",
+                "estado": 2,
+                "estado_texto": "PENDIENTE_CONCILIACION",
+                "conciliado_automatico": False,
+                "voucher_archivo": "WA_20261213180000_a1b2c3d4.jpg",
+                "voucher_url": "https://control.mariategui.edu.pe/documentos/compartidos/Comprobantes/WA_20261213180000_a1b2c3d4.jpg",
+                "pdf_generado": True,
+                "pdf_nombre_archivo": "B001-00004704.pdf",
+                "pdf_url": "https://control.mariategui.edu.pe/documentos/boletas_sunat/20614062763/B001-00004704.pdf",
+                "pdf_base64": fake_pdf_b64,
+            })
+        return _FakeResp(200, {})
+
+    def fake_subir_media(data_bytes, mime_type, filename="archivo"):
+        media_uploads.append((data_bytes, mime_type, filename))
+        return "MEDIA_PDF_4704"
+
+    monkeypatch.setattr(ep_cli.requests, "request", fake_req)
+    monkeypatch.setattr(comp_mod, "subir_media", fake_subir_media)
+
+    with app.app_context():
+        ApiEndpoint.seed()
+        ep = ApiEndpoint.query.filter_by(clave="registrar_comprobante").first()
+        ep.url = "https://api.mariategui.edu.pe/SubirComprobante.php"
+        ep.activo = True
+        c = Comprobante(
+            telefono="51999888777",
+            nombre_wa="Juan Perez",
+            dni_estudiante="78744420",
+            estudiante_nombre="PEREZ GOMEZ JUAN",
+            periodo_nombre="2026-I - Colegio Mariategui Inicial",
+            cuota_nombre="Pensión Marzo (S/ 350.00)",
+            id_cuota=1450,
+            mora=0.0,
+            monto="S/ 350.00",
+            numero_operacion="004589123",
+            fecha_operacion="13/12/2026 14:35",
+            banco="YAPE",
+            banco_destino="BCP",
+            archivo="voucher_test.jpg",
+            mime="image/jpeg",
+            tamano=len(jpg_bytes),
+            sha256="abc123",
+            nota="Enviado por WhatsApp",
+            contenido=jpg_bytes,
+        )
+        db.session.add(c)
+        db.session.commit()
+        cid = c.id
+
+    login(client)
+    token = csrf_de(client, "/admin/comprobantes")
+    sent.clear()
+    r = client.post(
+        f"/admin/comprobantes/{cid}/revisar",
+        data={"csrf_token": token, "accion": "aprobar", "banco_destino": "BCP", "next": "/admin/comprobantes"},
+        follow_redirects=True,
+    )
+    assert r.status_code == 200
+    assert len(recaudo_calls) == 1
+    body = recaudo_calls[0]["json"]
+    assert body["Dni"] == "78744420"
+    assert body["imagen_base64"].startswith("data:image/jpeg;base64,")
+    assert body["numero_operacion"] == "004589123"
+    assert body["fecha_hora_op"] == "2026-12-13 14:35:00"
+    assert body["banco_origen"] == "YAPE"
+    assert body["banco_destino"] == "BCP"
+    assert body["tipo_banco"] == "YAPE"
+    assert body["telefono_whatsapp"] == "51999888777"
+    assert body["incluir_pdf_base64"] is True
+    assert body["items"] == [{"IdCuota": 1450, "Monto": 350.0, "Mora": 0.0, "Detalle": "Enviado por WhatsApp"}]
+
+    # PDF decodificado desde pdf_base64 -> subido a Meta Media -> enviado por WhatsApp con enlace a intranet
+    assert len(media_uploads) == 1
+    assert media_uploads[0] == (fake_pdf, "application/pdf", "B001-00004704.pdf")
+    doc_msgs = [m for m in sent if m.get("type") == "document"]
+    assert len(doc_msgs) == 1
+    assert doc_msgs[0]["document"]["id"] == "MEDIA_PDF_4704"
+    assert doc_msgs[0]["document"]["filename"] == "B001-00004704.pdf"
+    assert "B001-00004704" in doc_msgs[0]["document"]["caption"]
+    assert "intranet.mariategui.edu.pe" in doc_msgs[0]["document"]["caption"]
+
+    with app.app_context():
+        c_ok = db.session.get(Comprobante, cid)
+        assert c_ok.estado == "aprobado"
+        assert c_ok.boleta_numero == "B001-00004704"
+        assert c_ok.id_recaudo_h == 13275
+        assert c_ok.recaudo_estado == "PENDIENTE_CONCILIACION"
+
+
+def test_aprobar_comprobante_error_recaudo_mantiene_pendiente(app, client, sent, monkeypatch):
+    jpg_bytes = b"\xff\xd8\xff\xe0" + b"FAKE_JPEG_ERR"
+    monkeypatch.setattr(
+        ep_cli.requests, "request",
+        lambda m, u, **kw: _FakeResp(400, {"success": False, "error": "Número de operación ya registrado en recaudo"}),
+    )
+    with app.app_context():
+        ApiEndpoint.seed()
+        ep = ApiEndpoint.query.filter_by(clave="registrar_comprobante").first()
+        ep.url = "https://api.mariategui.edu.pe/SubirComprobante.php"
+        ep.activo = True
+        c = Comprobante(
+            telefono="51999888777", dni_estudiante="78744420", id_cuota=1450,
+            monto="S/ 350.00", numero_operacion="DUP-999", fecha_operacion="2026-12-13 14:35:00",
+            banco="BCP", archivo="err.jpg", mime="image/jpeg", tamano=len(jpg_bytes),
+            sha256="err123", contenido=jpg_bytes,
+        )
+        db.session.add(c)
+        db.session.commit()
+        cid = c.id
+
+    login(client)
+    token = csrf_de(client, "/admin/comprobantes")
+    r = client.post(
+        f"/admin/comprobantes/{cid}/revisar",
+        data={"csrf_token": token, "accion": "aprobar", "next": "/admin/comprobantes"},
+        follow_redirects=True,
+    )
+    assert r.status_code == 200
+    assert "ya registrado en recaudo" in r.get_data(as_text=True)
+    with app.app_context():
+        assert db.session.get(Comprobante, cid).estado == "pendiente"
