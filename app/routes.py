@@ -179,7 +179,9 @@ def receive():
                 if resultado == 'error':
                     hubo_error = True  # 500 => Meta reintenta
                     continue
-                executor.submit(_procesar, app, tel, txt, btn_id, nombre, tipo, media, referral)
+                from .webhook_queue import encolar_webhook
+                if not encolar_webhook(tel, txt, btn_id, nombre, tipo, media, referral):
+                    executor.submit(_procesar, app, tel, txt, btn_id, nombre, tipo, media, referral)
 
     if hubo_error:
         return jsonify({"status": "error"}), 500
@@ -328,18 +330,29 @@ def login():
 @main.route('/dashboard')
 @admin_required
 def dashboard():
+    emp_id_raw = (request.args.get('empresa_id') or '').strip()
+    empresa_id_sel = int(emp_id_raw) if emp_id_raw.isdigit() else None
+    empresas_filtro = Empresa.query.filter_by(activo=True).order_by(Empresa.orden.asc(), Empresa.id.asc()).all()
+
     total_colaboradores = Colaborador.query.count()
     empresas = (db.session.query(Colaborador.empresa, func.count(Colaborador.id))
                 .group_by(Colaborador.empresa).order_by(func.count(Colaborador.id).desc()).limit(8).all())
     total_empresas = db.session.query(func.count(func.distinct(Colaborador.empresa))).scalar() or 0
 
-    total_usuarios = Usuario.query.count()
-    total_validados = Usuario.query.filter(Usuario.dni.isnot(None)).count()
+    q_usu = Usuario.query
+    if empresa_id_sel:
+        q_usu = q_usu.filter_by(empresa_id=empresa_id_sel)
+    total_usuarios = q_usu.count()
+    total_validados = q_usu.filter(Usuario.dni.isnot(None)).count()
     porcentaje_validados = round((total_validados / total_usuarios * 100) if total_usuarios else 0, 1)
 
-    total_mensajes = Mensaje.query.count()
-    total_entradas = Mensaje.query.filter_by(direccion='ENTRADA').count()
-    total_salidas = Mensaje.query.filter_by(direccion='SALIDA').count()
+    tels_emp = [u.telefono for u in q_usu.with_entities(Usuario.telefono).all()] if empresa_id_sel else None
+    q_msg = Mensaje.query
+    if tels_emp is not None:
+        q_msg = q_msg.filter(Mensaje.telefono.in_(tels_emp)) if tels_emp else q_msg.filter(False)
+    total_mensajes = q_msg.count()
+    total_entradas = q_msg.filter_by(direccion='ENTRADA').count()
+    total_salidas = q_msg.filter_by(direccion='SALIDA').count()
 
     # Opciones del menú más pulsadas (según el título del botón)
     top = (db.session.query(Mensaje.contenido, func.count(Mensaje.id))
@@ -383,7 +396,10 @@ def dashboard():
 
     from .callcenter import resumen_rendimiento_asesores
     kpis_evo = _calcular_kpis()
-    brechas_pendientes = PreguntaPendiente.query.filter_by(estado='pendiente').count()
+    q_brechas = PreguntaPendiente.query.filter_by(estado='pendiente')
+    if empresa_id_sel:
+        q_brechas = q_brechas.filter_by(empresa_id=empresa_id_sel)
+    brechas_pendientes = q_brechas.count()
     rendimiento_asesores = resumen_rendimiento_asesores(30)
 
     return render_template('dashboard.html',
@@ -402,7 +418,9 @@ def dashboard():
                            ultimos_chats=ultimos_chats,
                            kpis_evo=kpis_evo,
                            brechas_pendientes=brechas_pendientes,
-                           rendimiento_asesores=rendimiento_asesores)
+                           rendimiento_asesores=rendimiento_asesores,
+                           empresas_filtro=empresas_filtro,
+                           empresa_id_sel=empresa_id_sel)
 
 
 # --- 4.1 MONITOR EN VIVO & CHATS ---
@@ -1557,18 +1575,32 @@ def _destino_seguro(valor):
 def comprobantes():
     estado = request.args.get('estado', 'pendiente')
     q = request.args.get('q', '').strip()
+    emp_raw = (request.args.get('empresa_id') or '').strip()
+    empresa_id_sel = int(emp_raw) if emp_raw.isdigit() else None
     page = request.args.get('page', 1, type=int)
+    empresas_filtro = Empresa.query.filter_by(activo=True).order_by(Empresa.orden.asc(), Empresa.id.asc()).all()
+
     query = Comprobante.query
     if estado in ('pendiente', 'aprobado', 'rechazado'):
         query = query.filter_by(estado=estado)
+    if empresa_id_sel:
+        emp = db.session.get(Empresa, empresa_id_sel)
+        tels_emp = [u.telefono for u in Usuario.query.filter_by(empresa_id=empresa_id_sel).with_entities(Usuario.telefono).all()]
+        conds = []
+        if emp and emp.nombre_comercial:
+            conds.append(Comprobante.periodo_nombre.ilike(f"%{emp.nombre_comercial}%"))
+        if tels_emp:
+            conds.append(Comprobante.telefono.in_(tels_emp))
+        query = query.filter(db.or_(*conds)) if conds else query.filter(False)
     if q:
         patron = f"%{q}%"
         query = query.filter(Comprobante.dni_estudiante.ilike(patron) | Comprobante.telefono.ilike(patron)
-                             | Comprobante.nota.ilike(patron))
+                             | Comprobante.nota.ilike(patron) | Comprobante.estudiante_nombre.ilike(patron))
     orden = Comprobante.creado_en.asc() if estado == 'pendiente' else Comprobante.creado_en.desc()
     pag = query.order_by(orden).paginate(page=page, per_page=15, error_out=False)
     conteos = dict(db.session.query(Comprobante.estado, func.count(Comprobante.id)).group_by(Comprobante.estado).all())
     return render_template('comprobantes.html', pag=pag, estado=estado, q=q,
+                           empresas_filtro=empresas_filtro, empresa_id_sel=empresa_id_sel,
                            pendientes=conteos.get('pendiente', 0), aprobados=conteos.get('aprobado', 0),
                            rechazados=conteos.get('rechazado', 0))
 

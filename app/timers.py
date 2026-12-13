@@ -60,6 +60,7 @@ def ejecutar_ciclo_timers(ahora=None):
         "cierres_inactividad": 0,
         "despedidas_finales": 0,
         "drip_20h": 0,
+        "recordatorios_citas": 0,
     }
 
     # 1. SLA de asesor: chats en cola que superaron HANDOFF_SLA_SECONDS sin respuesta humana
@@ -187,6 +188,32 @@ def ejecutar_ciclo_timers(ahora=None):
             db.session.commit()
             stats["drip_20h"] += 1
 
+    # 6. Recordatorio automático de citas programadas para HOY (opcional, horario 08:00-20:00 local)
+    if Config.CITAS_AUTO_RECORDATORIO_ENABLED:
+        from .callcenter import _ahora_local, citas_para_hoy
+        dt_loc = _ahora_local()
+        if 8 <= dt_loc.hour < 20:
+            hace_1h = ahora - timedelta(hours=1)
+            for cita in citas_para_hoy():
+                if cita.recordatorio_enviado:
+                    continue
+                if cita.creado_en and cita.creado_en > hace_1h:
+                    continue
+                emp = db.session.get(Empresa, cita.empresa_id) if cita.empresa_id else None
+                nom_emp = emp.nombre_comercial if emp else Config.COMPANY_NAME
+                resp = enviar_texto(
+                    cita.telefono,
+                    f"📅 ¡Hola *{cita.nombre or 'estimado(a)'}*! Te recordamos tu llamada/cita programada para hoy "
+                    f"con *{nom_emp}* (*{cita.franja or cita.fecha_preferida or 'hoy'}*).\n\n"
+                    "Nuestro equipo se comunicará contigo según lo coordinado. ¡Gracias!",
+                )
+                if resp is not None and resp.status_code == 200:
+                    cita.recordatorio_enviado = True
+                    if cita.estado == 'pendiente':
+                        cita.estado = 'confirmada'
+                    db.session.commit()
+                    stats["recordatorios_citas"] += 1
+
     return stats
 
 
@@ -196,10 +223,13 @@ def run_worker():
     import time
     from sqlalchemy import text
     from . import create_app
+    from .routes import _procesar
+    from .webhook_queue import iniciar_consumidores
 
     intervalo = max(5, int(os.environ.get("WORKER_INTERVAL_SECONDS", "30") or "30"))
     lock_key = 774202601
     app = create_app()
+    iniciar_consumidores(app, _procesar)
     logger.info("Worker de timers EVO iniciado (intervalo=%ss).", intervalo)
     while True:
         with app.app_context():

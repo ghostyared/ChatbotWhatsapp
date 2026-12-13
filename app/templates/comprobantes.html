@@ -454,7 +454,13 @@
         <div class="action-bar">
             <form class="search-form" method="GET" action="/admin/comprobantes">
                 <input type="hidden" name="estado" value="{{ estado }}">
-                <input type="text" name="q" value="{{ q }}" placeholder="Buscar por DNI, teléfono o nota...">
+                <select name="empresa_id" onchange="this.form.submit()">
+                    <option value="">🏫 Todas las empresas</option>
+                    {% for emp in empresas_filtro %}
+                    <option value="{{ emp.id }}" {{ 'selected' if empresa_id_sel == emp.id else '' }}>{{ emp.nombre_comercial }}</option>
+                    {% endfor %}
+                </select>
+                <input type="text" name="q" value="{{ q }}" placeholder="Buscar por DNI, estudiante, teléfono o nota...">
                 <button type="submit"><i class="fa-solid fa-magnifying-glass"></i> Buscar</button>
             </form>
         </div>

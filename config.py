@@ -63,6 +63,8 @@ class Config:
     USER_INACTIVITY_CLOSE_MIN = max(1, _int("USER_INACTIVITY_CLOSE_MIN", 2))
     USER_INACTIVITY_FINAL_MIN = max(1, _int("USER_INACTIVITY_FINAL_MIN", 1))
     DRIP_20H_ENABLED = _bool("DRIP_20H_ENABLED", False)  # seguimiento automático a las 20h (dentro de ventana gratuita 24h)
+    CITAS_AUTO_RECORDATORIO_ENABLED = _bool("CITAS_AUTO_RECORDATORIO_ENABLED", False)  # recordatorio automático de citas de hoy en worker
+    DATA_RETENTION_DAYS = max(30, _int("DATA_RETENTION_DAYS", 180))  # retención por defecto para manage.py purge-old
     ATENCION_HORA_INICIO = _int("ATENCION_HORA_INICIO", 8)
     ATENCION_HORA_FIN = _int("ATENCION_HORA_FIN", 18)
     ATENCION_DIAS = _int_list("ATENCION_DIAS", "0,1,2,3,4")   # 0=Lun .. 6=Dom
@@ -78,6 +80,8 @@ class Config:
     WA_MEDIA_TIMEOUT = _int("WA_MEDIA_TIMEOUT", 30)      # descarga de archivos recibidos (s)
     WEBHOOK_WORKERS = max(1, _int("WEBHOOK_WORKERS", 8))  # hilos que procesan mensajes (por worker de Gunicorn)
     WEBHOOK_LOCK_POR_TELEFONO = _bool("WEBHOOK_LOCK_POR_TELEFONO", True)  # procesa en serie los mensajes de un mismo número
+    WEBHOOK_QUEUE_REDIS_URL = _str("WEBHOOK_QUEUE_REDIS_URL", "")  # ej. redis://qa_chatbot_redis:6379/0 (vacío = ThreadPool local)
+    WEBHOOK_QUEUE_MAX_RETRIES = max(0, _int("WEBHOOK_QUEUE_MAX_RETRIES", 3))
 
     # --- PANEL ADMIN ---
     ADMIN_USER = _str("ADMIN_USER")

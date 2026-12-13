@@ -7,6 +7,7 @@ Utilidades de administración.
   python manage.py reset-menu          BORRA los textos/botones del bot y vuelve a cargar el menú de ejemplo.
   python manage.py seed-demo-empresas  Crea 3 empresas ficticias de prueba en /admin/ia (idempotente).
   python manage.py seed-demo-crm       Simula datos completos en TODO el CRM (empresas, equipo, leads, citas, chats, brechas IA, campañas y materiales).
+  python manage.py purge-old [dias]    Limpia mensajes y auditorías antiguas (> DATA_RETENTION_DAYS, por defecto 180 días).
 """
 import sys
 import time
@@ -435,6 +436,33 @@ def seed_demo_crm():
              Empresa.query.count(), Lead.query.count(), Cita.query.count(), PreguntaPendiente.query.count())
 
 
+def purge_old(days=None, purge_voucher_bytes=False):
+    """Limpia mensajes y registros de auditoría/eventos más antiguos que N días (retención de BD)."""
+    from datetime import timedelta
+    from app.models import AuditoriaAdmin, AuditoriaConsulta, Comprobante, EventoAtencion
+    dias = max(30, int(days or Config.DATA_RETENTION_DAYS or 180))
+    corte = utcnow() - timedelta(days=dias)
+    n_msg = Mensaje.query.filter(Mensaje.fecha < corte).delete(synchronize_session=False)
+    n_aud_a = AuditoriaAdmin.query.filter(AuditoriaAdmin.creado_en < corte).delete(synchronize_session=False)
+    n_aud_c = AuditoriaConsulta.query.filter(AuditoriaConsulta.fecha < corte).delete(synchronize_session=False)
+    n_ev = EventoAtencion.query.filter(EventoAtencion.creado_en < corte).delete(synchronize_session=False)
+    n_bytes = 0
+    if purge_voucher_bytes:
+        corte_comp = utcnow() - timedelta(days=max(365, dias))
+        n_bytes = Comprobante.query.filter(
+            Comprobante.estado.in_(("aprobado", "rechazado")),
+            Comprobante.creado_en < corte_comp,
+            Comprobante.voucher_url.isnot(None),
+            Comprobante.voucher_url != "",
+            Comprobante.contenido.isnot(None),
+        ).update({"contenido": None}, synchronize_session=False)
+    db.session.commit()
+    res = {"dias": dias, "mensajes": n_msg, "auditoria_admin": n_aud_a, "auditoria_consulta": n_aud_c,
+           "eventos_atencion": n_ev, "comprobantes_bytes_liberados": n_bytes}
+    log.info("Limpieza de retención (>%s días) completada: %s", dias, res)
+    return res
+
+
 if __name__ == "__main__":
     comandos = {
         "init-db": init_db,
@@ -442,10 +470,16 @@ if __name__ == "__main__":
         "reset-menu": reset_menu,
         "seed-demo-empresas": seed_demo_empresas,
         "seed-demo-crm": seed_demo_crm,
+        "purge-old": purge_old,
     }
-    if len(sys.argv) != 2 or sys.argv[1] not in comandos:
+    if len(sys.argv) < 2 or sys.argv[1] not in comandos:
         print(__doc__)
         raise SystemExit(1)
     app = create_app()
     with app.app_context():
-        comandos[sys.argv[1]]()
+        if sys.argv[1] == "purge-old":
+            dias_arg = int(sys.argv[2]) if len(sys.argv) >= 3 and sys.argv[2].isdigit() else None
+            purge_bytes = "--purge-voucher-bytes" in sys.argv[2:]
+            purge_old(days=dias_arg, purge_voucher_bytes=purge_bytes)
+        else:
+            comandos[sys.argv[1]]()

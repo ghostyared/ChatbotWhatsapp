@@ -342,6 +342,14 @@
                 <p>Monitoreo inteligente, métricas y gestión integral del Asistente Virtual de Talento Humano.</p>
             </div>
             <div class="hero-actions">
+                <form method="GET" action="/dashboard" style="display:inline-flex;align-items:center;gap:6px;">
+                    <select name="empresa_id" onchange="this.form.submit()" style="background:#202c33;color:#e9edef;border:1px solid #2f3b44;border-radius:8px;padding:8px 10px;font-size:12.5px;font-weight:600;">
+                        <option value="">🏫 Todas las empresas</option>
+                        {% for emp in empresas_filtro %}
+                        <option value="{{ emp.id }}" {{ 'selected' if empresa_id_sel == emp.id else '' }}>{{ emp.nombre_comercial }}</option>
+                        {% endfor %}
+                    </select>
+                </form>
                 <a href="/monitor" class="btn-action btn-primary">
                     <i class="fa-solid fa-comments"></i> Abrir Monitor en Vivo
                 </a>

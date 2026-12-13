@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Respaldo de la BD (en el contenedor PostgreSQL externo) y de los comprobantes -> backups/
-# Ejecutar desde la carpeta del proyecto.
+# Verifica integridad con gzip -t y rota automáticamente (por defecto conserva 30 respaldos).
+# Ejemplo de cron diario a las 02:30 AM (crontab -e):
+#   30 2 * * * /Proyectos_Dockers/deployments/QA_CHATBOT/scripts/backup.sh >> /var/log/chatbot_backup.log 2>&1
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -14,6 +16,7 @@ DB_PASS=$(env_get DB_PASS)
 DB_PORT=$(env_get DB_PORT 5432)
 PG_CONTAINER=$(env_get PG_CONTAINER "$(env_get DB_HOST)")
 ALMACEN=$(env_get COMPROBANTE_ALMACEN bd)
+RETENTION=$(env_get BACKUP_RETENTION_COUNT 30)
 
 for var in DB_NAME DB_USER DB_PASS PG_CONTAINER; do
   if [ -z "${!var}" ]; then
@@ -33,18 +36,21 @@ trap cleanup EXIT
 
 docker exec -e PGPASSWORD="$DB_PASS" "$PG_CONTAINER" \
   pg_dump -h 127.0.0.1 -p "$DB_PORT" -U "$DB_USER" "$DB_NAME" | gzip > "$TMP_DB"
+gzip -t "$TMP_DB" || { echo "ERROR: respaldo corrupto ($TMP_DB)" >&2; exit 1; }
 mv "$TMP_DB" "$DB_FILE"
 chmod 600 "$DB_FILE"
 
 if docker compose exec -T app sh -c '[ -d /app/data/comprobantes ]' 2>/dev/null; then
   docker compose exec -T app tar czf - -C /app/data comprobantes > "$TMP_COMP"
+  gzip -t "$TMP_COMP" || { echo "ERROR: respaldo comprobantes corrupto" >&2; exit 1; }
   mv "$TMP_COMP" "$COMP_FILE"
   chmod 600 "$COMP_FILE"
-  echo "Respaldos creados: $DB_FILE y $COMP_FILE"
+  echo "[$(date '+%F %T')] Respaldos OK: $DB_FILE ($(du -h "$DB_FILE" | cut -f1)) y $COMP_FILE"
 else
-  echo "Respaldo de BD creado: $DB_FILE (comprobantes en almacén '$ALMACEN', sin carpeta en disco)"
+  echo "[$(date '+%F %T')] Respaldo BD OK: $DB_FILE ($(du -h "$DB_FILE" | cut -f1)) (almacén '$ALMACEN')"
 fi
 
+TAIL_N=$((RETENTION + 1))
 for tipo in db comprobantes; do
-  ls -1t backups/${tipo}_*.gz 2>/dev/null | tail -n +15 | xargs -r rm --
+  ls -1t backups/${tipo}_*.gz 2>/dev/null | tail -n +"$TAIL_N" | xargs -r rm --
 done
