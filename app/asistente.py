@@ -607,7 +607,9 @@ def responder(tel, txt, usu, ctx=None):
 
     if not respuesta:
         return False
+    sin_contexto = False
     if "[SIN_CONTEXTO]" in respuesta:
+        sin_contexto = True
         respuesta = respuesta.replace("[SIN_CONTEXTO]", "").strip()
         if not est.get("duda_registrada"):
             PreguntaPendiente.registrar(txt, empresa_id=est.get("empresa_id"), telefono=tel)
@@ -626,12 +628,45 @@ def responder(tel, txt, usu, ctx=None):
         else:
             from .bot_logic import enviar_nodo
             enviar_nodo(tel, 'm_segu', {})
-    if est.get("pausar"):
-        usu.bot_pausado = True
-        usu.estado_chat = 'en_cola'
-        usu.esperando_asesor_desde = utcnow()
-        db.session.commit()
-        enviar_texto(tel, "🙋 Un asesor te atenderá por este mismo chat o por llamada en breve. ¡Gracias por tu interés!")
+    if est.get("pausar") or sin_contexto:
+        from .callcenter import evaluar_disponibilidad, registrar_evento_chat
+        disp = evaluar_disponibilidad(est.get("empresa_id") or usu.empresa_id)
+        if est.get("pausar") or disp["modo"] == "disponible":
+            if disp["cantidad_disponibles"] > 0:
+                usu.bot_pausado = True
+                usu.estado_chat = 'en_cola'
+                usu.esperando_asesor_desde = utcnow()
+                registrar_evento_chat(
+                    tel,
+                    "🔔 EVO IA derivó a cola de asesores" + (" (pregunta sin contexto)" if sin_contexto else ""),
+                    tipo_evento="en_cola",
+                    empresa_id=est.get("empresa_id") or usu.empresa_id,
+                )
+                db.session.commit()
+                n_disp = disp["cantidad_disponibles"]
+                enviar_texto(
+                    tel,
+                    f"🙋 En este momento tenemos *{n_disp} {'asesor disponible' if n_disp == 1 else 'asesores disponibles'}* para ayudarte. "
+                    "Espera unos momentos por favor, enseguida se conectará contigo… ⏳",
+                )
+            elif est.get("pausar"):
+                usu.bot_pausado = True
+                usu.estado_chat = 'en_cola'
+                usu.esperando_asesor_desde = utcnow()
+                registrar_evento_chat(
+                    tel,
+                    "🔔 EVO IA derivó a cola de asesores (sin disponibles en verde)",
+                    tipo_evento="en_cola",
+                    empresa_id=est.get("empresa_id") or usu.empresa_id,
+                )
+                db.session.commit()
+                from .services import enviar_botones
+                enviar_botones(
+                    tel,
+                    f"🕒 En este momento no tenemos asesores en línea.\n📅 *Horario de atención:* {disp['horario_texto']}\n\n"
+                    "Si deseas, puedes agendar una llamada o cita y te contactaremos en el próximo turno:",
+                    [("f_asesor", "📅 Agendar cita/llamada"), ("CMD_MAIN_MENU", "🏠 Menú Principal")],
+                )
     return True
 
 

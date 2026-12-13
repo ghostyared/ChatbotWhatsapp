@@ -226,10 +226,18 @@ def _finalizar_registro(ctx, d, nombre_lead, detalle, dni="", nombres="", patern
             })
 
     lead.asesor_avisado = notificar_callcenter(lead)
+    from ..callcenter import evaluar_disponibilidad, registrar_evento_chat
+    disp = evaluar_disponibilidad(lead.empresa_id)
     if not fuera_horario and not franja_completa:
         ctx.usu.bot_pausado = True
         ctx.usu.estado_chat = "en_cola"
         ctx.usu.esperando_asesor_desde = utcnow()
+        registrar_evento_chat(
+            ctx.tel,
+            f"🔔 Derivado a cola de asesores ({sede})",
+            tipo_evento="en_cola",
+            empresa_id=lead.empresa_id,
+        )
     db.session.commit()
     estado.terminar(ctx.tel)
 
@@ -247,20 +255,33 @@ def _finalizar_registro(ctx, d, nombre_lead, detalle, dni="", nombres="", patern
             [("CMD_MAIN_MENU", "🏠 Menú Principal")],
         )
     else:
+        n_disp = disp["cantidad_disponibles"]
+        espera_txt = (
+            f"🟢 En este momento tenemos *{n_disp} {'asesor disponible' if n_disp == 1 else 'asesores disponibles'}*. "
+            "Te estamos conectando, espera unos momentos por favor… ⏳"
+            if n_disp > 0 else
+            "Un asesor de nuestro equipo se comunicará contigo muy pronto por llamada o por este mismo WhatsApp. ¡Gracias!"
+        )
         enviar_texto(
             ctx.tel,
-            f"✅ ¡Listo, *{lead.nombre}*! Registramos tu solicitud (*#{lead.id}*).{dni_linea}\n\n"
-            "Un asesor de nuestro equipo se comunicará contigo muy pronto por llamada o por este mismo WhatsApp. ¡Gracias!",
+            f"✅ ¡Listo, *{lead.nombre}*! Registramos tu solicitud (*#{lead.id}*).{dni_linea}\n\n{espera_txt}",
         )
 
 
 def iniciar(ctx):
-    if not en_horario_atencion():
+    from ..callcenter import evaluar_disponibilidad
+    disp = evaluar_disponibilidad(ctx.usu.empresa_id)
+    # Presencia Primero: si hay asesores 'callcenter' en 🟢 Disponible (ej. campaña fuerte fuera de horario), atendemos en vivo
+    cc_verdes = [a for a in disp["disponibles"] if a["rol"] == "callcenter"]
+    en_hor = en_horario_atencion() and disp["en_horario"]
+    if not cc_verdes and not en_hor:
         estado.iniciar(ctx.tel, "asesor", "franja", {"fuera_horario": True})
+        horario_txt = disp["horario_texto"] or f"{Config.ATENCION_HORA_INICIO:02d}:00 a {Config.ATENCION_HORA_FIN:02d}:00"
         enviar_botones(
             ctx.tel,
             f"🕒 *Atención fuera de horario*\n\n"
-            f"Nuestro horario de asesores es de *{Config.ATENCION_HORA_INICIO:02d}:00 a {Config.ATENCION_HORA_FIN:02d}:00*.\n"
+            f"En este momento no tenemos asesores en línea.\n"
+            f"📅 *Horario de atención:* {horario_txt}\n\n"
             f"Agendemos tu llamada o visita en 2 pasos rápidos. ¿En qué franja horaria te conviene?",
             [
                 ("ase_franja:Mañana (9am - 12pm)", "🌅 Mañana (9-12)"),
@@ -270,10 +291,15 @@ def iniciar(ctx):
         )
         return
 
+    n_disp = disp["cantidad_disponibles"]
+    estado_linea = (
+        f"🟢 *{n_disp} {'asesor disponible' if n_disp == 1 else 'asesores disponibles'} en línea ahora.*\n\n"
+        if n_disp > 0 else ""
+    )
     estado.iniciar(ctx.tel, "asesor", "sede", {"fuera_horario": False})
     enviar_botones(
         ctx.tel,
-        "📅 *Atención con Asesor / Agendar Cita*\n\n"
+        f"📅 *Atención con Asesor / Agendar Cita*\n\n{estado_linea}"
         "Con gusto te ayudamos. Paso 1 de 4: ¿sobre qué institución deseas información?",
         [
             ("ase_sede:Colegio Comas", "🏫 Colegio Comas"),

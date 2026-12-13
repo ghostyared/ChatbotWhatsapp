@@ -302,17 +302,18 @@
         <!-- SIDEBAR: Lista de Personas -->
         <div class="sidebar">
             <div class="sidebar-header">
-                <h2>Conversaciones Recientes</h2>
-                <i class="fa-solid fa-users-viewfinder" style="color: var(--text-secondary);"></i>
+                <h2>Consola Call Center</h2>
+                <span id="equipoOnlineStrip" style="font-size:11px;color:#4ade80;font-weight:700;" title="Asesores disponibles / ocupados ahora">🟢 —</span>
             </div>
             
             <div class="search-container">
                 <input type="text" id="searchInput" placeholder="Buscar contacto o teléfono..." onkeyup="filterContacts()">
-                <div style="display:flex;gap:5px;margin-top:8px;flex-wrap:wrap;">
-                    <button type="button" class="flt-btn active" onclick="setEstadoFilter('todos', this)" style="flex:1;padding:4px 6px;font-size:11px;border-radius:6px;border:1px solid #2f3b44;background:#005c4b;color:#fff;cursor:pointer;">Todos</button>
-                    <button type="button" class="flt-btn" onclick="setEstadoFilter('en_cola', this)" style="flex:1;padding:4px 6px;font-size:11px;border-radius:6px;border:1px solid #2f3b44;background:#202c33;color:#f59e0b;cursor:pointer;">⏳ Cola</button>
-                    <button type="button" class="flt-btn" onclick="setEstadoFilter('atendido', this)" style="flex:1;padding:4px 6px;font-size:11px;border-radius:6px;border:1px solid #2f3b44;background:#202c33;color:#53bdeb;cursor:pointer;">👤 Asesor</button>
-                    <button type="button" class="flt-btn" onclick="setEstadoFilter('bot', this)" style="flex:1;padding:4px 6px;font-size:11px;border-radius:6px;border:1px solid #2f3b44;background:#202c33;color:#00a884;cursor:pointer;">🤖 EVO</button>
+                <div style="display:flex;gap:4px;margin-top:8px;flex-wrap:wrap;">
+                    <button type="button" class="flt-btn active" onclick="setEstadoFilter('todos', this)" style="flex:1;padding:4px 5px;font-size:10.5px;border-radius:6px;border:1px solid #2f3b44;background:#005c4b;color:#fff;cursor:pointer;">Todos</button>
+                    <button type="button" class="flt-btn" onclick="setEstadoFilter('en_cola', this)" style="flex:1;padding:4px 5px;font-size:10.5px;border-radius:6px;border:1px solid #2f3b44;background:#202c33;color:#f59e0b;cursor:pointer;">🔔 Cola</button>
+                    <button type="button" class="flt-btn" onclick="setEstadoFilter('mios', this)" style="flex:1;padding:4px 5px;font-size:10.5px;border-radius:6px;border:1px solid #2f3b44;background:#202c33;color:#4ade80;cursor:pointer;">💬 Míos</button>
+                    <button type="button" class="flt-btn" onclick="setEstadoFilter('atendido', this)" style="flex:1;padding:4px 5px;font-size:10.5px;border-radius:6px;border:1px solid #2f3b44;background:#202c33;color:#53bdeb;cursor:pointer;">👤 Equipo</button>
+                    <button type="button" class="flt-btn" onclick="setEstadoFilter('bot', this)" style="flex:1;padding:4px 5px;font-size:10.5px;border-radius:6px;border:1px solid #2f3b44;background:#202c33;color:#00a884;cursor:pointer;">🤖 EVO</button>
                 </div>
             </div>
         
@@ -342,15 +343,31 @@
                 <span id="chatStateBadge" style="font-size:11px;padding:3px 9px;border-radius:12px;background:#202c33;color:#8696a0;border:1px solid #2f3b44;">BOT</span>
                 <span id="ventana24hBadge" style="font-size:11px;padding:3px 9px;border-radius:12px;background:#1a252c;color:#8696a0;border:1px solid #2f3b44;">24h: —</span>
                 <span id="optOutBadge" style="display:none;font-size:11px;padding:3px 9px;border-radius:12px;background:rgba(239,68,68,.2);color:#ef4444;border:1px solid rgba(239,68,68,.4);font-weight:700;">🚫 OPT-OUT</span>
-                <button id="toggleBotBtn" onclick="toggleBot()" style="margin-left: 10px; padding: 5px 14px; font-size: 12px; background: #333; color: white; border-radius: 5px; cursor: pointer; border: 1px solid #555;">
+                {% if session.get('user_role') in ('admin', 'supervisor', 'callcenter') %}
+                <button id="btnTomarChat" onclick="tomarChat()" style="display:none;padding:5px 14px;font-size:12px;background:#00a884;color:#fff;border-radius:6px;cursor:pointer;border:none;font-weight:700;">
+                    ✋ Tomar chat
+                </button>
+                <button id="btnTransferirChat" onclick="abrirModalTransferir()" style="display:none;padding:5px 12px;font-size:12px;background:#1e3a5f;color:#93c5fd;border-radius:6px;cursor:pointer;border:1px solid #3b82f6;font-weight:700;">
+                    🔁 Transferir
+                </button>
+                <button id="btnLiberarChat" onclick="abrirModalLiberar()" style="display:none;padding:5px 12px;font-size:12px;background:rgba(34,197,94,.18);color:#4ade80;border-radius:6px;cursor:pointer;border:1px solid rgba(34,197,94,.45);font-weight:700;">
+                    ✅ Finalizar
+                </button>
+                {% endif %}
+                <button id="toggleBotBtn" onclick="toggleBot()" style="margin-left: 6px; padding: 5px 12px; font-size: 12px; background: #333; color: white; border-radius: 5px; cursor: pointer; border: 1px solid #555;">
                     <i class="fa-solid fa-robot"></i> <span id="botStatusText">Bot Activo</span>
                 </button>
-                {% if session.get('user_role') == 'admin' %}
-                <button onclick="reasignarChat()" style="padding: 5px 12px; font-size: 12px; background: #1e3a5f; color: #93c5fd; border-radius: 5px; cursor: pointer; border: 1px solid #3b82f6;">
-                    <i class="fa-solid fa-right-left"></i> Takeover
+                {% if session.get('user_role') in ('admin', 'supervisor') %}
+                <button onclick="reasignarChat()" style="padding: 5px 12px; font-size: 12px; background: #2a2438; color: #c4b5fd; border-radius: 5px; cursor: pointer; border: 1px solid #7c3aed;">
+                    <i class="fa-solid fa-shield-halved"></i> Takeover
                 </button>
                 {% endif %}
             </div>
+        </div>
+
+        <div id="chatLockBar" style="display:none;padding:8px 18px;background:rgba(245,158,11,0.14);border-bottom:1px solid rgba(245,158,11,0.4);font-size:12.5px;color:#fbbf24;font-weight:600;align-items:center;justify-content:space-between;gap:10px;">
+            <span id="chatLockText">🔒 Solo lectura</span>
+            <button type="button" id="chatLockTomarBtn" onclick="tomarChat()" style="display:none;background:#00a884;color:#fff;border:none;border-radius:6px;padding:5px 12px;font-size:12px;font-weight:700;cursor:pointer;">✋ Tomar chat ahora</button>
         </div>
 
         <div id="handoffBriefBar" style="display:none;padding:9px 18px;background:#152028;border-bottom:1px solid var(--border-color);font-size:12.5px;color:#d1d7db;">
@@ -394,14 +411,48 @@
         
         <div class="chat-input-container" style="padding: 12px 20px; background: var(--header-bg); display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--border-color);">
             <input type="text" id="chatInput" placeholder="Escribe un mensaje o usa los atajos (/saludo, /duda, /espera, /cierre)..." style="flex: 1; padding: 12px; border-radius: 20px; border: none; background: var(--input-bg); color: white; outline: none;" onkeypress="if(event.key === 'Enter') sendMessage()">
-            {% if session.get('user_role') == 'admin' %}
+            {% if session.get('user_role') in ('admin', 'supervisor') %}
             <button onclick="sendWhisper()" title="Modo Susurro: nota interna solo visible para asesores (NO se envía a WhatsApp)" style="background: rgba(245,158,11,0.2); color: #f59e0b; border: 1px solid rgba(245,158,11,0.5); border-radius: 18px; padding: 10px 14px; cursor: pointer; font-size: 12.5px; font-weight: 700;">
                 <i class="fa-solid fa-lock"></i> Susurro
             </button>
             {% endif %}
-            <button onclick="sendMessage()" style="background: var(--accent-green); color: white; border: none; border-radius: 50%; width: 45px; height: 45px; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 18px;">
+            <button id="btnSendChat" onclick="sendMessage()" style="background: var(--accent-green); color: white; border: none; border-radius: 50%; width: 45px; height: 45px; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 18px;">
                 <i class="fa-solid fa-paper-plane"></i>
             </button>
+        </div>
+
+        <!-- Modal Transferir Chat -->
+        <div id="modalTransferir" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.72);z-index:2000;align-items:center;justify-content:center;">
+            <div style="background:#111b21;border:1px solid #2f3b44;border-radius:12px;padding:22px;width:420px;max-width:92%;">
+                <h3 style="margin:0 0 12px;color:#53bdeb;"><i class="fa-solid fa-right-left"></i> Transferir chat a otro asesor</h3>
+                <label style="display:block;font-size:12px;color:#8696a0;margin-bottom:5px;">Asesores disponibles ahora (🟢 Verde):</label>
+                <select id="selTransferDestino" style="width:100%;padding:9px;background:#202c33;color:#e9edef;border:1px solid #2f3b44;border-radius:6px;margin-bottom:12px;"></select>
+                <label style="display:block;font-size:12px;color:#8696a0;margin-bottom:5px;">Nota interna de pase (solo la ve el asesor):</label>
+                <input type="text" id="inpTransferNota" maxlength="250" placeholder="Ej. Padre interesado en traslado a 3° Primaria Comas..." style="width:100%;padding:9px;background:#202c33;color:#e9edef;border:1px solid #2f3b44;border-radius:6px;box-sizing:border-box;margin-bottom:10px;">
+                <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:#d1d7db;margin-bottom:16px;cursor:pointer;">
+                    <input type="checkbox" id="chkTransferNotificar" checked> Avisar al cliente por WhatsApp del cambio de asesor
+                </label>
+                <div style="display:flex;justify-content:flex-end;gap:8px;">
+                    <button type="button" onclick="cerrarModalesCC()" style="background:#202c33;color:#e9edef;border:1px solid #2f3b44;border-radius:6px;padding:8px 14px;cursor:pointer;">Cancelar</button>
+                    <button type="button" onclick="confirmarTransferir()" style="background:#3b82f6;color:#fff;border:none;border-radius:6px;padding:8px 16px;font-weight:700;cursor:pointer;">🔁 Transferir ahora</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Modal Finalizar / Liberar Chat -->
+        <div id="modalLiberar" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.72);z-index:2000;align-items:center;justify-content:center;">
+            <div style="background:#111b21;border:1px solid #2f3b44;border-radius:12px;padding:22px;width:400px;max-width:92%;">
+                <h3 style="margin:0 0 12px;color:#4ade80;"><i class="fa-solid fa-circle-check"></i> Finalizar atención y devolver a {{ brand.bot_name }}</h3>
+                <label style="display:block;font-size:12px;color:#8696a0;margin-bottom:5px;">Resumen breve de cierre (opcional, interno):</label>
+                <input type="text" id="inpLiberarNota" maxlength="250" placeholder="Ej. Se brindaron costos y agendó visita..." style="width:100%;padding:9px;background:#202c33;color:#e9edef;border:1px solid #2f3b44;border-radius:6px;box-sizing:border-box;margin-bottom:12px;">
+                <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:#d1d7db;margin-bottom:16px;cursor:pointer;">
+                    <input type="checkbox" id="chkLiberarCsat" checked> Enviar encuesta de satisfacción (CSAT) por WhatsApp
+                </label>
+                <div style="display:flex;justify-content:flex-end;gap:8px;">
+                    <button type="button" onclick="cerrarModalesCC()" style="background:#202c33;color:#e9edef;border:1px solid #2f3b44;border-radius:6px;padding:8px 14px;cursor:pointer;">Cancelar</button>
+                    <button type="button" onclick="confirmarLiberar()" style="background:#00a884;color:#fff;border:none;border-radius:6px;padding:8px 16px;font-weight:700;cursor:pointer;">✅ Finalizar atención</button>
+                </div>
+            </div>
         </div>
         {% else %}
         <!-- Estado inicial cuando no hay chat seleccionado -->
@@ -449,16 +500,109 @@
             chatBox.scrollTop = chatBox.scrollHeight;
         }
 
+        const miUsuario = {{ (session.get('username') or '')|tojson }};
+        const miRol = {{ (session.get('user_role') or '')|tojson }};
+
         function filterContacts() {
             const input = document.getElementById('searchInput').value.toLowerCase();
             const items = document.querySelectorAll('.chat-item');
             items.forEach(item => {
                 const text = item.innerText.toLowerCase();
                 const est = item.dataset.estado || 'bot';
+                const asig = item.dataset.asignado || '';
                 const matchText = text.includes(input);
-                const matchEst = (estadoFilter === 'todos') || (est === estadoFilter);
+                let matchEst = true;
+                if (estadoFilter === 'mios') matchEst = (est === 'atendido' && asig === miUsuario);
+                else if (estadoFilter !== 'todos') matchEst = (est === estadoFilter);
                 item.style.display = (matchText && matchEst) ? 'flex' : 'none';
             });
+        }
+
+        function colorParaAsesor(nombre) {
+            const paleta = ['#53bdeb', '#fb923c', '#c084fc', '#4ade80', '#f472b6', '#38bdf8'];
+            let h = 0;
+            for (let i = 0; i < nombre.length; i++) h = (h * 31 + nombre.charCodeAt(i)) >>> 0;
+            return paleta[h % paleta.length];
+        }
+
+        window.addEventListener('cc:cola_actualizada', (ev) => {
+            const d = ev.detail || {};
+            const strip = document.getElementById('equipoOnlineStrip');
+            if (strip) {
+                strip.textContent = `🟢 ${d.equipo_verde || 0} disp · 🟡 ${d.equipo_ocupado || 0} ocup`;
+            }
+        });
+
+        function cerrarModalesCC() {
+            const m1 = document.getElementById('modalTransferir');
+            const m2 = document.getElementById('modalLiberar');
+            if (m1) m1.style.display = 'none';
+            if (m2) m2.style.display = 'none';
+        }
+
+        async function tomarChat() {
+            if (telActivo === 'none') return;
+            const r = await fetch('/api/chat/' + encodeURIComponent(telActivo) + '/tomar', {
+                method: 'POST', headers: { 'X-CSRFToken': CSRF },
+            });
+            const d = await r.json().catch(() => ({}));
+            if (!r.ok) { alert(d.error || 'No se pudo tomar el chat'); }
+            fetchUpdates();
+        }
+
+        async function abrirModalTransferir() {
+            const m = document.getElementById('modalTransferir');
+            const sel = document.getElementById('selTransferDestino');
+            if (!m || !sel) return;
+            const r = await fetch('/api/cola_alertas');
+            const d = r.ok ? await r.json() : { asesores_disponibles: [] };
+            const lista = (d.asesores_disponibles || []).filter(a => a.username !== miUsuario);
+            if (!lista.length) {
+                alert('No hay otros asesores en 🟢 Disponible con cupo libre en este momento.');
+                return;
+            }
+            sel.innerHTML = lista.map(a =>
+                `<option value="${escapeHtml(a.username)}">🟢 ${escapeHtml(a.nombre)} (${a.chats_activos}/${a.max_chats} chats)</option>`
+            ).join('');
+            document.getElementById('inpTransferNota').value = '';
+            m.style.display = 'flex';
+        }
+
+        async function confirmarTransferir() {
+            const destino = document.getElementById('selTransferDestino').value;
+            const nota = document.getElementById('inpTransferNota').value.trim();
+            const notificar_cliente = document.getElementById('chkTransferNotificar').checked;
+            const r = await fetch('/api/chat/' + encodeURIComponent(telActivo) + '/transferir', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF },
+                body: JSON.stringify({ destino, nota, notificar_cliente }),
+            });
+            const d = await r.json().catch(() => ({}));
+            if (!r.ok) { alert(d.error || 'No se pudo transferir'); return; }
+            cerrarModalesCC();
+            fetchUpdates();
+        }
+
+        function abrirModalLiberar() {
+            const m = document.getElementById('modalLiberar');
+            if (m) {
+                document.getElementById('inpLiberarNota').value = '';
+                m.style.display = 'flex';
+            }
+        }
+
+        async function confirmarLiberar() {
+            const nota = document.getElementById('inpLiberarNota').value.trim();
+            const enviar_csat = document.getElementById('chkLiberarCsat').checked;
+            const r = await fetch('/api/chat/' + encodeURIComponent(telActivo) + '/liberar', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF },
+                body: JSON.stringify({ nota, enviar_csat }),
+            });
+            const d = await r.json().catch(() => ({}));
+            if (!r.ok) { alert(d.error || 'No se pudo finalizar'); return; }
+            cerrarModalesCC();
+            fetchUpdates();
         }
 
         function escapeHtml(str) {
@@ -487,10 +631,10 @@
                     const est = c.estado_chat || 'bot';
                     if (est === 'en_cola') enColaActual++;
                     const badge = est === 'en_cola'
-                        ? '<span style="background:rgba(245,158,11,.2);color:#f59e0b;border-radius:4px;padding:1px 5px;font-size:10px;margin-left:4px;">COLA</span>'
-                        : (est === 'atendido' ? '<span style="background:rgba(83,189,235,.2);color:#53bdeb;border-radius:4px;padding:1px 5px;font-size:10px;margin-left:4px;">ASESOR</span>' : '');
+                        ? '<span style="background:rgba(245,158,11,.2);color:#f59e0b;border-radius:4px;padding:1px 5px;font-size:10px;margin-left:4px;">🔔 COLA</span>'
+                        : (est === 'atendido' ? `<span style="background:rgba(83,189,235,.2);color:#53bdeb;border-radius:4px;padding:1px 5px;font-size:10px;margin-left:4px;">👤 ${escapeHtml(c.asignado_a || 'ASESOR')}</span>` : '');
                     newSidebarHtml += `
-                        <div class="chat-item ${activeClass}" data-estado="${escapeHtml(est)}" onclick="location.href='/monitor/${encodeURIComponent(c.tel)}'">
+                        <div class="chat-item ${activeClass}" data-estado="${escapeHtml(est)}" data-asignado="${escapeHtml(c.asignado_a || '')}" onclick="location.href='/monitor/${encodeURIComponent(c.tel)}'">
                             <i class="fa-solid fa-circle-user"></i>
                             <div class="chat-info">
                                 <div class="chat-info-top">
@@ -520,6 +664,40 @@
                     if (stateBadge) {
                         const est = (data.estado_chat || 'bot').toUpperCase();
                         stateBadge.textContent = data.asignado_a ? `${est} · ${data.asignado_a}` : est;
+                    }
+                    // Controles Call Center (Tomar / Transferir / Finalizar / Bloqueo solo lectura)
+                    const btnTomar = document.getElementById('btnTomarChat');
+                    const btnTrans = document.getElementById('btnTransferirChat');
+                    const btnLib = document.getElementById('btnLiberarChat');
+                    const lockBar = document.getElementById('chatLockBar');
+                    const lockTxt = document.getElementById('chatLockText');
+                    const lockTomar = document.getElementById('chatLockTomarBtn');
+                    const chatInp = document.getElementById('chatInput');
+                    const btnSend = document.getElementById('btnSendChat');
+                    const estChat = data.estado_chat || 'bot';
+                    const esMio = Boolean(data.es_mio);
+                    const esSup = (miRol === 'admin' || miRol === 'supervisor');
+                    if (btnTomar) btnTomar.style.display = (estChat === 'en_cola' || estChat === 'bot') ? 'inline-block' : 'none';
+                    if (btnTrans) btnTrans.style.display = (estChat === 'atendido' && (esMio || esSup)) ? 'inline-block' : 'none';
+                    if (btnLib) btnLib.style.display = (estChat === 'atendido' && (esMio || esSup)) ? 'inline-block' : 'none';
+                    if (lockBar && lockTxt) {
+                        if (estChat === 'en_cola') {
+                            lockBar.style.display = 'flex';
+                            lockTxt.textContent = `🔔 Chat en cola esperando atención (${data.espera_seg || 0}s). Pulsa "Tomar chat" para atenderlo en exclusiva.`;
+                            if (lockTomar) lockTomar.style.display = 'inline-block';
+                        } else if (estChat === 'atendido' && !esMio) {
+                            lockBar.style.display = 'flex';
+                            lockTxt.textContent = `🔒 Chat atendido actualmente por ${data.asignado_a} (${esSup ? 'puedes usar Susurro o Takeover' : 'solo lectura hasta que lo libere o transfiera'}).`;
+                            if (lockTomar) lockTomar.style.display = 'none';
+                        } else {
+                            lockBar.style.display = 'none';
+                        }
+                    }
+                    if (chatInp && btnSend) {
+                        const bloqueado = (data.puede_escribir === false);
+                        chatInp.disabled = bloqueado;
+                        btnSend.disabled = bloqueado;
+                        btnSend.style.opacity = bloqueado ? '0.4' : '1';
                     }
                     const v24 = document.getElementById('ventana24hBadge');
                     if (v24) {
@@ -554,14 +732,33 @@
                             return '';
                         };
                         data.mensajes.forEach(m => {
+                            if (m.direccion === 'EVENTO') {
+                                newChatHtml += `
+                                    <div style="align-self:center;background:rgba(83,189,235,0.12);border:1px solid rgba(83,189,235,0.3);color:#93c5fd;border-radius:16px;padding:5px 14px;font-size:12px;margin:4px 0;max-width:85%;text-align:center;">
+                                        ${escapeHtml(m.contenido)} <span style="opacity:0.7;margin-left:6px;font-size:10.5px;">${escapeHtml(m.fecha)}</span>
+                                    </div>`;
+                                return;
+                            }
                             const esInt = m.es_interno || m.direccion === 'INTERNO';
-                            const senderName = esInt ? ('🔒 ' + m.nombre) : (m.direccion === 'ENTRADA' ? m.nombre : {{ brand.bot_sender|tojson }});
+                            const rawNombre = m.nombre || {{ brand.bot_sender|tojson }};
+                            const esHumanoSalida = (!esInt && m.direccion !== 'ENTRADA' && rawNombre.startsWith('👤'));
+                            const senderName = esInt ? ('🔒 ' + rawNombre) : rawNombre;
                             const safeDir = esInt ? 'INTERNO' : (m.direccion === 'ENTRADA' ? 'ENTRADA' : 'SALIDA');
-                            const extraStyle = esInt ? 'style="background:rgba(245,158,11,0.16);border:1px solid rgba(245,158,11,0.45);align-self:center;max-width:80%;"' : '';
+                            let extraStyle = '';
+                            let senderColor = '';
+                            if (esInt) {
+                                extraStyle = 'style="background:rgba(245,158,11,0.16);border:1px solid rgba(245,158,11,0.45);align-self:center;max-width:80%;"';
+                            } else if (esHumanoSalida) {
+                                const col = colorParaAsesor(rawNombre);
+                                extraStyle = `style="border-right:3px solid ${col};"`;
+                                senderColor = `style="color:${col};"`;
+                            } else if (safeDir === 'SALIDA') {
+                                senderColor = 'style="color:#a78bfa;"';
+                            }
                             const ticks = (safeDir === 'SALIDA') ? checkIcon(m.estado_envio, m.error_meta) : '';
                             newChatHtml += `
                                 <div class="bubble ${safeDir}" ${extraStyle}>
-                                    <span class="sender">${escapeHtml(senderName)}</span>
+                                    <span class="sender" ${senderColor}>${escapeHtml(senderName)}</span>
                                     <div>${escapeHtml(m.contenido)}</div>
                                     <span class="time-msg">${escapeHtml(m.fecha)}${ticks}</span>
                                 </div>`;

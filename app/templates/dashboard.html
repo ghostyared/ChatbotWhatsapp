@@ -422,6 +422,54 @@
             </div>
         </div>
 
+        <!-- Call Center Performance Table -->
+        <div class="table-card" style="margin-bottom:24px;">
+            <div class="table-card-header">
+                <h3><i class="fa-solid fa-headset" style="color: #53bdeb;"></i> Rendimiento Call Center por Asesor (30 días)</h3>
+                <div style="display:flex;gap:8px;">
+                    <a href="/monitor" class="btn-action btn-secondary" style="font-size: 12px; padding: 6px 12px;">🎧 Consola en Vivo</a>
+                    <a href="/admin/reportes/kpis.csv" class="btn-action btn-secondary" style="font-size: 12px; padding: 6px 12px;">📥 Exportar KPIs CSV</a>
+                </div>
+            </div>
+            <table>
+                <thead>
+                    <tr>
+                        <th>Asesor</th>
+                        <th>Presencia</th>
+                        <th>Chats Activos</th>
+                        <th>Tomados</th>
+                        <th>Transferidos (Env / Rec)</th>
+                        <th>Resueltos</th>
+                        <th>Espera Prom.</th>
+                        <th>Atención Prom.</th>
+                        <th>CSAT</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for a in rendimiento_asesores %}
+                    <tr>
+                        <td><strong>{{ a.nombre }}</strong><br><small style="color:var(--text-secondary);">@{{ a.username }} · {{ a.rol }}</small></td>
+                        <td>
+                            {% if a.estado == 'disponible' %}<span style="color:#4ade80;font-weight:700;">🟢 Disponible</span>
+                            {% elif a.estado == 'ocupado' %}<span style="color:#fbbf24;font-weight:700;">🟡 Ocupado</span>
+                            {% elif a.estado == 'no_molestar' %}<span style="color:#f87171;font-weight:700;">🔴 No molestar</span>
+                            {% else %}<span style="color:#8696a0;">⚫ Desconectado</span>{% endif %}
+                        </td>
+                        <td><strong>{{ a.chats_activos }}</strong> / {{ a.max_chats }}</td>
+                        <td>{{ a.tomados }}</td>
+                        <td>{{ a.transferidos_env }} / {{ a.transferidos_rec }}</td>
+                        <td style="color:#4ade80;font-weight:700;">{{ a.liberados }}</td>
+                        <td>{{ a.espera_prom_seg }}s</td>
+                        <td>{{ a.duracion_prom_seg }}s</td>
+                        <td>{% if a.csat_prom %}⭐ {{ a.csat_prom }}{% else %}—{% endif %}</td>
+                    </tr>
+                    {% else %}
+                    <tr><td colspan="9" style="text-align:center;color:var(--text-secondary);padding:18px;">Aún no hay asesores registrados.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
         <!-- Recent Activity Table -->
         <div class="table-card">
             <div class="table-card-header">

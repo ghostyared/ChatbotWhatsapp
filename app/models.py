@@ -735,6 +735,21 @@ class AuditoriaAdmin(db.Model):
             db.session.rollback()
 
 
+class EventoAtencion(db.Model):
+    """Trazabilidad de eventos Call Center (cola, toma, transferencia, cierre) para reportes de rendimiento."""
+    __tablename__ = 'eventos_atencion'
+    id = db.Column(db.Integer, primary_key=True)
+    telefono = db.Column(db.String(20), nullable=False, index=True)
+    empresa_id = db.Column(db.Integer, db.ForeignKey('empresas.id'), nullable=True, index=True)
+    tipo = db.Column(db.String(20), nullable=False, index=True)  # en_cola | tomado | transferido | liberado
+    asesor_origen = db.Column(db.String(60), nullable=True, index=True)
+    asesor_destino = db.Column(db.String(60), nullable=True, index=True)
+    espera_segundos = db.Column(db.Integer, nullable=True)
+    duracion_segundos = db.Column(db.Integer, nullable=True)
+    nota = db.Column(db.String(300), default='')
+    creado_en = db.Column(db.DateTime, default=utcnow, index=True)
+
+
 class UsuarioSistema(db.Model):
     """Usuarios del panel web."""
     __tablename__ = 'usuarios_sistema'
@@ -745,6 +760,8 @@ class UsuarioSistema(db.Model):
     rol = db.Column(db.String(20), nullable=False, default='lector')  # 'admin' o 'lector'
     activo = db.Column(db.Boolean, default=True, nullable=False)
     en_linea = db.Column(db.Boolean, default=True, nullable=False)
+    estado_presencia = db.Column(db.String(20), default='disponible', nullable=False)  # disponible | ocupado | no_molestar | desconectado
+    ultimo_heartbeat = db.Column(db.DateTime, nullable=True)
     empresa_id = db.Column(db.Integer, db.ForeignKey('empresas.id'), nullable=True, index=True)
     max_chats = db.Column(db.Integer, default=10, nullable=False)
     intentos_fallidos = db.Column(db.Integer, default=0, nullable=False)
@@ -771,6 +788,9 @@ class UsuarioSistema(db.Model):
         self.intentos_fallidos = 0
         self.bloqueado_hasta = None
         self.ultimo_login = utcnow()
+        self.en_linea = True
+        self.estado_presencia = 'disponible'
+        self.ultimo_heartbeat = utcnow()
         db.session.commit()
 
     @staticmethod

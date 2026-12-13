@@ -71,10 +71,13 @@
         <a href="/dashboard" class="nav-tab {{ 'active' if _p == '/dashboard' else '' }}"><i class="fa-solid fa-chart-line"></i> Dashboard</a>
         {% endif %}
         {% if _rol in ('admin', 'supervisor', 'callcenter', 'lector') %}
-        <a href="/monitor" class="nav-tab {{ 'active' if _p.startswith('/monitor') else '' }}"><i class="fa-solid fa-comments"></i> Monitor</a>
+        <a href="/monitor" class="nav-tab {{ 'active' if _p.startswith('/monitor') else '' }}" id="navMonitorTab">
+            <i class="fa-solid fa-headset"></i> Consola Call Center
+            <span id="navColaBadge" style="display:none;background:#ef4444;color:#fff;border-radius:10px;padding:1px 6px;font-size:11px;font-weight:700;animation:pulseCola 1.4s infinite;">0</span>
+        </a>
         {% endif %}
         {% if _rol in ('admin', 'supervisor', 'callcenter') %}
-        <a href="/admin/leads" class="nav-tab {{ 'active' if _p.startswith('/admin/leads') else '' }}"><i class="fa-solid fa-headset"></i> Leads</a>
+        <a href="/admin/leads" class="nav-tab {{ 'active' if _p.startswith('/admin/leads') else '' }}"><i class="fa-solid fa-funnel-dollar"></i> Leads CRM</a>
         <a href="/admin/citas" class="nav-tab {{ 'active' if _p.startswith('/admin/citas') else '' }}"><i class="fa-solid fa-calendar-check"></i> Citas</a>
         {% endif %}
         {% if _rol == 'supervisor' %}
@@ -94,12 +97,17 @@
         {% endif %}
         <a href="/admin/usuarios" class="nav-tab {{ 'active' if _p.startswith('/admin/usuarios') else '' }}"><i class="fa-solid fa-user-shield"></i> Equipo &amp; Roles</a>
         {% endif %}
-        {% if _rol in ('admin', 'callcenter') %}
-        <button type="button" id="btnOnlineToggle" onclick="toggleOnlineStatus()"
-                style="background:#1a252c;color:#4ade80;border:1px solid #2f3b44;border-radius:14px;padding:4px 10px;font-size:11.5px;font-weight:700;cursor:pointer;"
-                title="Alternar tu disponibilidad para asignación automática Round-Robin">
-            🟢 En línea
-        </button>
+        {% if _rol in ('admin', 'supervisor', 'callcenter') %}
+        <select id="selPresenciaNav" onchange="cambiarPresencia(this.value)"
+                style="background:#1a252c;color:#4ade80;border:1px solid #2f3b44;border-radius:14px;padding:4px 10px;font-size:11.5px;font-weight:700;cursor:pointer;outline:none;"
+                title="Tu estado Call Center (solo 🟢 Disponible recibe alertas y cuenta como asesor en línea)">
+            <option value="disponible">🟢 Disponible</option>
+            <option value="ocupado">🟡 Ocupado</option>
+            <option value="no_molestar">🔴 No molestar</option>
+        </select>
+        <button type="button" id="btnSonidoCola" onclick="toggleSonidoCola()"
+                style="background:#1a252c;color:#cbd5e1;border:1px solid #2f3b44;border-radius:14px;padding:4px 8px;font-size:11.5px;cursor:pointer;"
+                title="Activar/silenciar alerta sonora de cola de espera">🔔</button>
         {% endif %}
         <span style="color:#8696a0;font-size:12.5px;margin:0 4px;display:inline-flex;align-items:center;gap:5px;">
             <i class="fa-solid fa-circle-user" style="color:#00a884;font-size:15px;"></i>
@@ -108,19 +116,106 @@
         <a href="/logout" class="nav-tab logout"><i class="fa-solid fa-power-off"></i> Salir</a>
     </nav>
 </header>
-{% if _rol in ('admin', 'callcenter') %}
+<style>
+@keyframes pulseCola { 0%,100% { transform: scale(1); } 50% { transform: scale(1.15); } }
+</style>
+{% if _rol in ('admin', 'supervisor', 'callcenter') %}
 <script>
-async function toggleOnlineStatus() {
-    const meta = document.querySelector('meta[name="csrf-token"]');
-    const csrf = meta ? meta.content : '';
-    const r = await fetch('/api/toggle_online', { method: 'POST', headers: { 'X-CSRFToken': csrf } });
-    if (!r.ok) return;
-    const d = await r.json();
-    const btn = document.getElementById('btnOnlineToggle');
-    if (btn) {
-        btn.textContent = d.en_linea ? '🟢 En línea' : '🔴 Ausente';
-        btn.style.color = d.en_linea ? '#4ade80' : '#f87171';
+(function(){
+    let _sonidoActivo = localStorage.getItem('cc_sonido') !== '0';
+    let _ultimosCola = new Set();
+    let _primeraCargaCola = true;
+
+    function _csrfNav() {
+        const m = document.querySelector('meta[name="csrf-token"]');
+        return m ? m.content : '';
     }
-}
+    function _estiloSelect(sel, est) {
+        if (!sel) return;
+        sel.value = (est === 'ocupado' || est === 'no_molestar') ? est : 'disponible';
+        sel.style.color = est === 'disponible' ? '#4ade80' : (est === 'ocupado' ? '#fbbf24' : '#f87171');
+    }
+    function _reproducirBeep() {
+        if (!_sonidoActivo) return;
+        try {
+            const Ctx = window.AudioContext || window.webkitAudioContext;
+            if (!Ctx) return;
+            const ctx = new Ctx();
+            [880, 1175].forEach((freq, idx) => {
+                const osc = ctx.createOscillator();
+                const g = ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.value = freq;
+                g.gain.setValueAtTime(0.14, ctx.currentTime + idx * 0.16);
+                g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + idx * 0.16 + 0.14);
+                osc.connect(g); g.connect(ctx.destination);
+                osc.start(ctx.currentTime + idx * 0.16);
+                osc.stop(ctx.currentTime + idx * 0.16 + 0.15);
+            });
+        } catch(e) {}
+    }
+    function _actualizarBtnSonido() {
+        const b = document.getElementById('btnSonidoCola');
+        if (b) b.textContent = _sonidoActivo ? '🔔' : '🔕';
+    }
+    window.toggleSonidoCola = function() {
+        _sonidoActivo = !_sonidoActivo;
+        localStorage.setItem('cc_sonido', _sonidoActivo ? '1' : '0');
+        _actualizarBtnSonido();
+        if (_sonidoActivo && 'Notification' in window && Notification.permission === 'default') {
+            Notification.requestPermission().catch(()=>{});
+        }
+        if (_sonidoActivo) _reproducirBeep();
+    };
+    window.cambiarPresencia = async function(estado) {
+        const r = await fetch('/api/presencia', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRFToken': _csrfNav() },
+            body: JSON.stringify({ estado }),
+        });
+        if (!r.ok) return;
+        const d = await r.json();
+        _estiloSelect(document.getElementById('selPresenciaNav'), d.estado_presencia);
+    };
+    async function _heartbeat() {
+        try {
+            await fetch('/api/heartbeat', { method: 'POST', headers: { 'X-CSRFToken': _csrfNav() } });
+        } catch(e) {}
+    }
+    async function _pollColaGlobal() {
+        try {
+            const r = await fetch('/api/cola_alertas');
+            if (!r.ok) return;
+            const d = await r.json();
+            _estiloSelect(document.getElementById('selPresenciaNav'), d.mi_estado);
+            const badge = document.getElementById('navColaBadge');
+            if (badge) {
+                badge.textContent = d.en_cola_count || 0;
+                badge.style.display = (d.en_cola_count > 0) ? 'inline-block' : 'none';
+            }
+            const actuales = new Set((d.en_cola || []).map(x => x.tel));
+            if (!_primeraCargaCola && d.mi_estado === 'disponible') {
+                const nuevos = (d.en_cola || []).filter(x => !_ultimosCola.has(x.tel));
+                if (nuevos.length > 0) {
+                    _reproducirBeep();
+                    if ('Notification' in window && Notification.permission === 'granted') {
+                        new Notification('🔔 Nuevo chat en espera', {
+                            body: `${nuevos[0].nombre} espera un asesor (${d.en_cola_count} en cola).`,
+                        });
+                    }
+                }
+            }
+            _ultimosCola = actuales;
+            _primeraCargaCola = false;
+            window.__ccUltimaCola = d;
+            window.dispatchEvent(new CustomEvent('cc:cola_actualizada', { detail: d }));
+        } catch(e) {}
+    }
+    _actualizarBtnSonido();
+    _heartbeat();
+    _pollColaGlobal();
+    setInterval(_heartbeat, 30000);
+    setInterval(_pollColaGlobal, 5000);
+})();
 </script>
 {% endif %}

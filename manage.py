@@ -104,6 +104,8 @@ COLUMNAS_NUEVAS = [
     ("respuestas_bot", "documento_url", "VARCHAR(500)"),
     ("respuestas_bot", "documento_nombre", "VARCHAR(120)"),
     ("usuarios_sistema", "en_linea", "BOOLEAN NOT NULL DEFAULT TRUE"),
+    ("usuarios_sistema", "estado_presencia", "VARCHAR(20) NOT NULL DEFAULT 'disponible'"),
+    ("usuarios_sistema", "ultimo_heartbeat", "TIMESTAMP"),
     ("usuarios_sistema", "empresa_id", "INTEGER"),
     ("usuarios_sistema", "max_chats", "INTEGER NOT NULL DEFAULT 10"),
     ("empresas", "medios_pago", "TEXT DEFAULT ''"),

@@ -536,6 +536,30 @@
                         </div>
                     </div>
 
+                    <div style="margin-bottom:14px;padding:12px;background:#0f181e;border:1px solid var(--border-color);border-radius:8px;">
+                        <div style="font-size:12.5px;font-weight:700;color:#53bdeb;margin-bottom:8px;">
+                            <i class="fa-solid fa-clock"></i> Horario de Asesores Online (Lunes a Domingo)
+                            <span style="font-weight:400;color:var(--text-secondary);font-size:11.5px;margin-left:6px;">Si hay asesores en 🟢 Disponible fuera de este horario (ej. campaña fuerte), EVO los derivará igual.</span>
+                        </div>
+                        {% set h_emp = horarios_por_empresa.get(e.id, {}) %}
+                        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;">
+                            {% for d_key, d_nom in dias_semana %}
+                            {% set dc = h_emp.get(d_key, {'activo': false, 'inicio': '08:00', 'fin': '18:00'}) %}
+                            <div style="background:var(--input-bg);border:1px solid var(--border-color);border-radius:6px;padding:7px 9px;font-size:12px;">
+                                <label style="display:flex;align-items:center;gap:6px;font-weight:700;margin-bottom:5px;cursor:pointer;">
+                                    <input type="checkbox" name="dia_{{ d_key }}_activo" value="1" {{ 'checked' if dc.activo else '' }}>
+                                    {{ d_nom }}
+                                </label>
+                                <div style="display:flex;align-items:center;gap:4px;">
+                                    <input type="time" name="dia_{{ d_key }}_inicio" value="{{ dc.inicio }}" style="flex:1;padding:3px 4px;background:#111b21;border:1px solid var(--border-color);color:#e9edef;border-radius:4px;font-size:11.5px;">
+                                    <span style="color:var(--text-secondary);">-</span>
+                                    <input type="time" name="dia_{{ d_key }}_fin" value="{{ dc.fin }}" style="flex:1;padding:3px 4px;background:#111b21;border:1px solid var(--border-color);color:#e9edef;border-radius:4px;font-size:11.5px;">
+                                </div>
+                            </div>
+                            {% endfor %}
+                        </div>
+                    </div>
+
                     <div style="margin-bottom:12px;">
                         <label style="display:block;font-size:12px;color:var(--text-secondary);margin-bottom:4px;">Prompt / reglas específicas de esta empresa (opcional)</label>
                         <textarea name="prompt_sistema" maxlength="6000" style="min-height:90px;" placeholder="Tono, políticas especiales o reglas propias de esta institución...">{{ e.prompt_sistema or '' }}</textarea>

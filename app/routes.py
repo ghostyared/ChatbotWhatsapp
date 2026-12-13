@@ -381,8 +381,10 @@ def dashboard():
             "hora": to_local(c.ultima_fecha),
         })
 
+    from .callcenter import resumen_rendimiento_asesores
     kpis_evo = _calcular_kpis()
     brechas_pendientes = PreguntaPendiente.query.filter_by(estado='pendiente').count()
+    rendimiento_asesores = resumen_rendimiento_asesores(30)
 
     return render_template('dashboard.html',
                            total_colaboradores=total_colaboradores,
@@ -399,14 +401,19 @@ def dashboard():
                            topicos_data=topicos_data,
                            ultimos_chats=ultimos_chats,
                            kpis_evo=kpis_evo,
-                           brechas_pendientes=brechas_pendientes)
+                           brechas_pendientes=brechas_pendientes,
+                           rendimiento_asesores=rendimiento_asesores)
 
 
 # --- 4.1 MONITOR EN VIVO & CHATS ---
 def _contactos_query():
     return (db.session.query(Mensaje.telefono, func.max(Mensaje.nombre).label('nombre'),
                              func.max(Mensaje.fecha).label('ultima_fecha'))
-            .filter(Mensaje.nombre != Config.bot_sender())
+            .filter(
+                Mensaje.nombre != Config.bot_sender(),
+                Mensaje.direccion.notin_(('EVENTO', 'INTERNO')),
+                ~Mensaje.nombre.like('👤 %'),
+            )
             .group_by(Mensaje.telefono).order_by(func.max(Mensaje.fecha).desc()).limit(200).all())
 
 
@@ -463,17 +470,25 @@ def chat_updates(tel=None):
                 "error_meta": getattr(m, 'error_meta', None) or '',
                 "media_tipo": getattr(m, 'media_tipo', None) or '',
                 "media_url": getattr(m, 'media_url', None) or '',
-                "nombre": m.nombre if (m.direccion == 'ENTRADA' or getattr(m, 'es_interno', False)) else Config.bot_sender(),
+                "nombre": m.nombre or Config.bot_sender(),
                 "contenido": m.contenido,
                 "fecha": to_local(m.fecha, '%H:%M'),
             } for m in _mensajes_de(tel)
         ]
         usu = Usuario.query.filter_by(telefono=tel).first()
         bot_pausado_val = bool(usu and usu.bot_pausado)
+        puede_escribir = True
+        espera_seg = 0
         if usu:
             estado_chat = usu.estado_chat or 'bot'
             asignado_a = usu.asignado_a or ''
             opt_out = bool(getattr(usu, 'opt_out', False))
+            if estado_chat == 'en_cola' and usu.esperando_asesor_desde:
+                espera_seg = max(0, int((utcnow() - usu.esperando_asesor_desde).total_seconds()))
+            if estado_chat == 'atendido' and asignado_a and asignado_a != g.user.username and g.user.rol not in ('admin', 'supervisor'):
+                puede_escribir = False
+            elif estado_chat == 'en_cola' and g.user.rol == 'callcenter':
+                puede_escribir = False
             ref_in = getattr(usu, 'ultimo_msg_entrada', None) or usu.ultima_vez
             if ref_in:
                 restante = (ref_in + timedelta(hours=24) - utcnow()).total_seconds()
@@ -499,6 +514,11 @@ def chat_updates(tel=None):
         "bot_pausado": bot_pausado_val,
         "estado_chat": estado_chat,
         "asignado_a": asignado_a,
+        "es_mio": bool(asignado_a and asignado_a == g.user.username),
+        "puede_escribir": puede_escribir if (tel and tel != 'none') else True,
+        "espera_seg": espera_seg if (tel and tel != 'none') else 0,
+        "mi_usuario": g.user.username,
+        "mi_rol": g.user.rol,
         "handoff_brief": handoff_brief,
         "ventana_24h_activa": ventana_24h_activa,
         "ventana_24h_min": ventana_24h_min,
@@ -767,8 +787,250 @@ def toggle_bot(tel):
 @agente_required
 def toggle_online():
     g.user.en_linea = not bool(getattr(g.user, 'en_linea', True))
+    g.user.estado_presencia = 'disponible' if g.user.en_linea else 'no_molestar'
+    g.user.ultimo_heartbeat = utcnow()
     db.session.commit()
-    return jsonify({"status": "success", "en_linea": g.user.en_linea}), 200
+    return jsonify({"status": "success", "en_linea": g.user.en_linea, "estado_presencia": g.user.estado_presencia}), 200
+
+
+@main.route('/api/presencia', methods=['POST'])
+@limiter.exempt
+@agente_required
+def api_presencia():
+    """Cambia el estado de presencia Call Center del asesor (disponible | ocupado | no_molestar | desconectado)."""
+    from .callcenter import ESTADOS_PRESENCIA
+    data = request.get_json(silent=True) or {}
+    estado = (data.get('estado') or '').strip().lower()
+    if estado not in ESTADOS_PRESENCIA:
+        return jsonify({"error": "Estado de presencia inválido"}), 400
+    g.user.estado_presencia = estado
+    g.user.en_linea = (estado == 'disponible')
+    g.user.ultimo_heartbeat = utcnow()
+    db.session.commit()
+    return jsonify({
+        "status": "success",
+        "estado_presencia": g.user.estado_presencia,
+        "en_linea": g.user.en_linea,
+    }), 200
+
+
+@main.route('/api/heartbeat', methods=['POST'])
+@limiter.exempt
+@monitor_required
+def api_heartbeat():
+    """Mantiene vivo el estado en línea del asesor mientras tiene el panel abierto."""
+    g.user.ultimo_heartbeat = utcnow()
+    if (g.user.estado_presencia or '') == 'desconectado':
+        g.user.estado_presencia = 'disponible' if g.user.en_linea else 'ocupado'
+    db.session.commit()
+    return jsonify({"status": "ok", "estado_presencia": g.user.estado_presencia}), 200
+
+
+@main.route('/api/cola_alertas')
+@limiter.exempt
+@monitor_required
+def api_cola_alertas():
+    """Alertas en tiempo real de Call Center: chats en espera, chats propios y equipo en línea."""
+    from .callcenter import estado_presencia_efectivo, listar_equipo_callcenter
+    ahora = utcnow()
+    q_cola = Usuario.query.filter_by(estado_chat='en_cola')
+    if g.user.rol == 'callcenter' and getattr(g.user, 'empresa_id', None):
+        q_cola = q_cola.filter((Usuario.empresa_id == g.user.empresa_id) | (Usuario.empresa_id.is_(None)))
+    en_cola_rows = q_cola.order_by(Usuario.esperando_asesor_desde.asc(), Usuario.ultima_vez.asc()).limit(30).all()
+    en_cola = [
+        {
+            "tel": u.telefono,
+            "nombre": u.nombre_completo or u.nombre_wa or u.telefono,
+            "espera_seg": max(0, int((ahora - (u.esperando_asesor_desde or u.ultima_vez or ahora)).total_seconds())),
+            "empresa_id": u.empresa_id,
+        }
+        for u in en_cola_rows
+    ]
+    mis_chats = Usuario.query.filter_by(estado_chat='atendido', asignado_a=g.user.username).count()
+    equipo = listar_equipo_callcenter(
+        empresa_id=g.user.empresa_id if g.user.rol == 'callcenter' else None
+    )
+    disponibles = [a for a in equipo if a['puede_tomar']]
+    ocupados = [a for a in equipo if a['estado'] == 'ocupado' or (a['estado'] == 'disponible' and not a['puede_tomar'])]
+    return jsonify({
+        "mi_estado": estado_presencia_efectivo(g.user, ahora_utc=ahora),
+        "en_cola": en_cola,
+        "en_cola_count": len(en_cola),
+        "mis_chats_count": mis_chats,
+        "equipo_verde": len(disponibles),
+        "equipo_ocupado": len(ocupados),
+        "asesores_disponibles": disponibles,
+        "equipo": equipo,
+    }), 200
+
+
+@main.route('/api/chat/<tel>/tomar', methods=['POST'])
+@limiter.exempt
+@agente_required
+def api_chat_tomar(tel):
+    """Toma exclusiva (atómica) de un chat en cola o en bot. Rechaza con 409 si otro asesor ya lo tomó."""
+    from .callcenter import registrar_evento_chat
+    usu = Usuario.query.filter_by(telefono=tel).first()
+    if not usu:
+        return jsonify({"error": "Contacto no encontrado"}), 404
+    if usu.estado_chat == 'atendido' and usu.asignado_a and usu.asignado_a != g.user.username:
+        return jsonify({
+            "error": f"🔒 Este chat ya fue tomado por {usu.asignado_a}.",
+            "asignado_a": usu.asignado_a,
+        }), 409
+
+    ahora = utcnow()
+    espera_seg = None
+    if usu.esperando_asesor_desde:
+        espera_seg = max(0, int((ahora - usu.esperando_asesor_desde).total_seconds()))
+
+    # Actualización condicional atómica para evitar condición de carrera entre 2 asesores
+    updated = Usuario.query.filter(
+        Usuario.telefono == tel,
+        (Usuario.estado_chat != 'atendido') | (Usuario.asignado_a == g.user.username) | (Usuario.asignado_a.is_(None)),
+    ).update(
+        {
+            "estado_chat": "atendido",
+            "asignado_a": g.user.username,
+            "bot_pausado": True,
+            "esperando_asesor_desde": None,
+            "esperando_usuario_desde": ahora,
+            "aviso_inactividad_enviado": False,
+        },
+        synchronize_session=False,
+    )
+    if not updated:
+        db.session.rollback()
+        actual = Usuario.query.filter_by(telefono=tel).first()
+        return jsonify({
+            "error": f"🔒 Este chat acaba de ser tomado por {actual.asignado_a if actual else 'otro asesor'}.",
+            "asignado_a": actual.asignado_a if actual else "",
+        }), 409
+
+    nombre_asesor = g.user.nombre_completo or g.user.username
+    registrar_evento_chat(
+        tel,
+        f"✋ {nombre_asesor} tomó el chat",
+        tipo_evento="tomado",
+        asesor_destino=g.user.username,
+        empresa_id=usu.empresa_id,
+        espera_segundos=espera_seg,
+    )
+    lead = Lead.query.filter_by(telefono=tel).order_by(Lead.id.desc()).first()
+    if lead:
+        lead.asignado_a = g.user.username
+        if not lead.primera_respuesta_en:
+            lead.primera_respuesta_en = ahora
+    db.session.commit()
+    return jsonify({"status": "success", "estado_chat": "atendido", "asignado_a": g.user.username}), 200
+
+
+@main.route('/api/chat/<tel>/transferir', methods=['POST'])
+@limiter.exempt
+@agente_required
+def api_chat_transferir(tel):
+    """Transfiere un chat atendido a otro asesor disponible (en verde) con nota interna y aviso opcional."""
+    from .callcenter import estado_presencia_efectivo, registrar_evento_chat
+    data = request.get_json(silent=True) or {}
+    destino_user = (data.get('destino') or '').strip()
+    nota = (data.get('nota') or '').strip()[:250]
+    notificar_cliente = bool(data.get('notificar_cliente', True))
+
+    usu = Usuario.query.filter_by(telefono=tel).first()
+    if not usu:
+        return jsonify({"error": "Contacto no encontrado"}), 404
+    if usu.estado_chat == 'atendido' and usu.asignado_a and usu.asignado_a != g.user.username and g.user.rol not in ('admin', 'supervisor'):
+        return jsonify({"error": f"Solo {usu.asignado_a} o un supervisor puede transferir este chat."}), 403
+    if not destino_user or destino_user == g.user.username:
+        return jsonify({"error": "Selecciona otro asesor disponible para transferir."}), 400
+
+    asesor_dest = UsuarioSistema.query.filter_by(username=destino_user, activo=True).first()
+    if not asesor_dest:
+        return jsonify({"error": "El asesor destino no existe o está inactivo."}), 404
+    est_dest = estado_presencia_efectivo(asesor_dest)
+    if est_dest != 'disponible':
+        return jsonify({"error": f"{asesor_dest.nombre_completo or asesor_dest.username} no está disponible ({est_dest})."}), 409
+
+    origen_nom = g.user.nombre_completo or g.user.username
+    dest_nom = asesor_dest.nombre_completo or asesor_dest.username
+    usu.estado_chat = 'atendido'
+    usu.asignado_a = asesor_dest.username
+    usu.bot_pausado = True
+    usu.esperando_asesor_desde = None
+    lead = Lead.query.filter_by(telefono=tel).order_by(Lead.id.desc()).first()
+    if lead:
+        lead.asignado_a = asesor_dest.username
+
+    txt_ev = f"🔁 {origen_nom} transfirió el chat a {dest_nom}" + (f' · "{nota}"' if nota else "")
+    registrar_evento_chat(
+        tel,
+        txt_ev,
+        tipo_evento="transferido",
+        asesor_origen=g.user.username,
+        asesor_destino=asesor_dest.username,
+        empresa_id=usu.empresa_id,
+        nota=nota,
+    )
+    db.session.commit()
+    if notificar_cliente:
+        enviar_texto(tel, f"🔁 Te estoy transfiriendo con *{dest_nom}* para continuar con tu atención. Un momento por favor ✨")
+    return jsonify({"status": "success", "asignado_a": asesor_dest.username, "destino_nombre": dest_nom}), 200
+
+
+@main.route('/api/chat/<tel>/liberar', methods=['POST'])
+@limiter.exempt
+@agente_required
+def api_chat_liberar(tel):
+    """Libera/finaliza un chat humano, devuelve el control a EVO IA y opcionalmente envía encuesta CSAT."""
+    from .callcenter import registrar_evento_chat
+    from .models import EventoAtencion
+    data = request.get_json(silent=True) or {}
+    enviar_csat = bool(data.get('enviar_csat', False))
+    nota = (data.get('nota') or '').strip()[:250]
+
+    usu = Usuario.query.filter_by(telefono=tel).first()
+    if not usu:
+        return jsonify({"error": "Contacto no encontrado"}), 404
+    if usu.estado_chat == 'atendido' and usu.asignado_a and usu.asignado_a != g.user.username and g.user.rol not in ('admin', 'supervisor'):
+        return jsonify({"error": f"Solo {usu.asignado_a} o un supervisor puede liberar este chat."}), 403
+
+    ahora = utcnow()
+    dur_seg = None
+    ev_toma = EventoAtencion.query.filter_by(telefono=tel, tipo='tomado').order_by(EventoAtencion.id.desc()).first()
+    if ev_toma and ev_toma.creado_en:
+        dur_seg = max(0, int((ahora - ev_toma.creado_en).total_seconds()))
+
+    usu.estado_chat = 'bot'
+    usu.asignado_a = None
+    usu.bot_pausado = False
+    usu.esperando_asesor_desde = None
+    usu.esperando_usuario_desde = None
+    usu.aviso_inactividad_enviado = False
+
+    lead = Lead.query.filter_by(telefono=tel).order_by(Lead.id.desc()).first()
+    if lead and not lead.resuelto_en:
+        lead.resuelto_en = ahora
+
+    nombre_asesor = g.user.nombre_completo or g.user.username
+    registrar_evento_chat(
+        tel,
+        f"✅ {nombre_asesor} finalizó la atención y devolvió el chat a {Config.BOT_NAME}" + (f' · "{nota}"' if nota else ""),
+        tipo_evento="liberado",
+        asesor_origen=g.user.username,
+        empresa_id=usu.empresa_id,
+        duracion_segundos=dur_seg,
+        nota=nota,
+    )
+    db.session.commit()
+
+    if enviar_csat:
+        from .services import enviar_botones
+        enviar_botones(
+            tel,
+            f"🙏 Gracias por comunicarte con nosotros. ¿Cómo calificarías la atención recibida por *{nombre_asesor}*?",
+            [("csat:5", "⭐ Excelente (5)"), ("csat:3", "🙂 Buena (3)"), ("csat:1", "😕 Por mejorar (1)")],
+        )
+    return jsonify({"status": "success", "estado_chat": "bot"}), 200
 
 
 @main.route('/api/send_message/<tel>', methods=['POST'])
@@ -782,6 +1044,11 @@ def send_message(tel):
     if len(mensaje_texto) > 4096:
         return jsonify({"error": "El mensaje supera los 4096 caracteres"}), 400
 
+    # Bloqueo exclusivo de Call Center: si el chat pertenece a otro asesor, solo lectura (salvo admin/supervisor)
+    usu = Usuario.query.filter_by(telefono=tel).first()
+    if usu and usu.estado_chat == 'atendido' and usu.asignado_a and usu.asignado_a != g.user.username and g.user.rol not in ('admin', 'supervisor'):
+        return jsonify({"error": f"🔒 Chat atendido por {usu.asignado_a}. Solo lectura hasta que lo libere o transfiera."}), 403
+
     resp = enviar_texto(tel, mensaje_texto.strip())   # enviar_api registra la SALIDA si Meta lo acepta
     if resp is None:
         return jsonify({"error": "No se pudo contactar con WhatsApp"}), 502
@@ -792,9 +1059,13 @@ def send_message(tel):
             detalle = ''
         return jsonify({"error": f"WhatsApp rechazó el mensaje. {detalle}".strip()}), 502
 
+    # Etiquetar el mensaje saliente con el nombre real del asesor (para trazabilidad IA vs Asesor 1 vs Asesor 2)
+    ult_msg = Mensaje.query.filter_by(telefono=tel, direccion='SALIDA').order_by(Mensaje.id.desc()).first()
+    if ult_msg:
+        ult_msg.nombre = f"👤 {g.user.nombre_completo or g.user.username}"[:100]
+
     # Marcar atención humana activa y armar timer de inactividad del usuario + FRT del Lead
     ahora = utcnow()
-    usu = Usuario.query.filter_by(telefono=tel).first()
     if usu:
         usu.bot_pausado = True
         usu.estado_chat = 'atendido'
@@ -1257,6 +1528,13 @@ def admin_delete_usuario(uid):
 # --- 6. OTROS ---
 @main.route('/logout')
 def logout():
+    uid = session.get('user_id')
+    if uid:
+        u = db.session.get(UsuarioSistema, uid)
+        if u:
+            u.estado_presencia = 'desconectado'
+            u.en_linea = False
+            db.session.commit()
     session.clear()
     return redirect(url_for('main.login'))
 
@@ -1533,10 +1811,12 @@ def _destino_leads(valor):
 def ia_panel():
     from datetime import date
     from . import ia as ia_router
+    from .callcenter import DIAS_SEMANA, parsear_horarios_empresa
     hoy = db.session.query(func.coalesce(func.sum(IaUso.mensajes), 0)).filter(IaUso.dia == date.today()).scalar()
     aj = db.session.get(Ajuste, 'ia_conocimiento')
     empresas = Empresa.query.order_by(Empresa.orden.asc(), Empresa.id.asc()).all()
     empresas_map = {e.id: e.nombre_comercial for e in empresas}
+    horarios_por_empresa = {e.id: parsear_horarios_empresa(e) for e in empresas}
     campanas = ReglaCampana.query.order_by(ReglaCampana.id.desc()).all()
     materiales = MaterialComercial.query.order_by(MaterialComercial.id.desc()).all()
     webhooks = WebhookSaliente.query.order_by(WebhookSaliente.id.desc()).all()
@@ -1553,7 +1833,9 @@ def ia_panel():
                            gemini_modelo=Config.GEMINI_MODEL, openrouter_modelos=', '.join(Config.OPENROUTER_MODELS),
                            hoy=hoy, tope=Config.IA_MAX_LLAMADAS_DIA, catalogo=catalogo, aviso=Config.IA_AVISO,
                            ultimo_error=ia_router.ULTIMO_ERROR,
-                           empresas=empresas, empresas_map=empresas_map, campanas=campanas,
+                           empresas=empresas, empresas_map=empresas_map,
+                           horarios_por_empresa=horarios_por_empresa, dias_semana=DIAS_SEMANA,
+                           campanas=campanas,
                            materiales=materiales, plantillas=plantillas,
                            webhooks=webhooks, webhook_eventos=WebhookSaliente.EVENTOS,
                            preguntas_pendientes=preguntas_pendientes,
@@ -1892,6 +2174,16 @@ def ia_empresa_guardar():
     emp.nombre_comercial = nombre
     emp.dominio_web = (request.form.get('dominio_web') or '').strip()[:255]
     emp.horario_atencion = (request.form.get('horario_atencion') or '').strip()[:255]
+    # Guardar matriz Lunes-Domingo si se envió desde el formulario de /admin/ia
+    if any(f'dia_{d}_inicio' in request.form for d in range(7)):
+        horarios = {}
+        for d in range(7):
+            horarios[str(d)] = {
+                "activo": request.form.get(f'dia_{d}_activo') == '1',
+                "inicio": (request.form.get(f'dia_{d}_inicio') or '08:00').strip()[:5],
+                "fin": (request.form.get(f'dia_{d}_fin') or '18:00').strip()[:5],
+            }
+        emp.horario_json = json.dumps(horarios, ensure_ascii=False)
     emp.telefono_asesor = (request.form.get('telefono_asesor') or '').strip()[:30]
     emp.cola_asesores = (request.form.get('cola_asesores') or 'general').strip()[:80]
     emp.prompt_sistema = (request.form.get('prompt_sistema') or '').strip()[:6000]
