@@ -70,6 +70,8 @@ COLUMNAS_NUEVAS = [
     ("comprobantes", "fecha_operacion", "VARCHAR(60)"),
     ("comprobantes", "banco", "VARCHAR(80)"),
     ("comprobantes", "banco_destino", "VARCHAR(80) DEFAULT ''"),
+    ("comprobantes", "tipo_operacion", "INTEGER"),
+    ("comprobantes", "confianza_ia", "VARCHAR(20) DEFAULT ''"),
     ("comprobantes", "id_recaudo_h", "INTEGER"),
     ("comprobantes", "boleta_numero", "VARCHAR(40) DEFAULT ''"),
     ("comprobantes", "recaudo_hash", "VARCHAR(80) DEFAULT ''"),

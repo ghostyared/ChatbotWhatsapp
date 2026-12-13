@@ -271,5 +271,21 @@ def test_normalizacion_bancos_y_fechas_espanol_yape():
     assert comp_mod._normalizar_banco("Banco de Crédito del Perú (BCP)") == "BCP"
     assert comp_mod._normalizar_banco("Yape") == "YAPE"
     assert comp_mod._normalizar_banco("BBVA Continental") == "BBVA"
+    assert comp_mod._normalizar_banco("Banco de la Nación") == "BN"
+    assert comp_mod._normalizar_fecha_hora("01 dic. 2026 | 12:43 p. m.") == "2026-12-01 12:43:00"
     assert comp_mod._normalizar_fecha_hora("13 dic. 2026 - 02:35 p. m.") == "2026-12-13 14:35:00"
     assert comp_mod._normalizar_fecha_hora("02/12/2026 10:15") == "2026-12-02 10:15:00"
+    norm = ia_gemini._normalizar_comprobante_dict({
+        "es_comprobante_valido": True,
+        "fecha_hora": "2026-12-01 12:43:00",
+        "numero_operacion": "16659843",
+        "banco_origen": "YAPE",
+        "banco_destino": "BCP",
+        "tipo_operacion": 4,
+        "monto": 20.0,
+        "moneda": "PEN",
+        "confianza": "alta",
+        "observacion": "",
+    })
+    assert norm["banco_origen"] == "YAPE" and norm["banco_destino"] == "BCP"
+    assert norm["monto"] == "S/ 20.00" and norm["tipo_operacion"] == 4 and norm["confianza"] == "alta"

@@ -96,8 +96,8 @@ def _normalizar_banco(nombre, default=""):
         ("CONTINENTAL", "BBVA"),
         ("INTERBANK", "INTERBANK"),
         ("SCOTIA", "SCOTIABANK"),
-        ("NACION", "BANCO DE LA NACION"),
-        ("NACIÓN", "BANCO DE LA NACION"),
+        ("NACION", "BN"),
+        ("NACIÓN", "BN"),
         ("BIF", "BANBIF"),
         ("PICHINCHA", "PICHINCHA"),
     ):
@@ -113,9 +113,9 @@ def _normalizar_fecha_hora(valor):
         return datetime.now(ZoneInfo(Config.APP_TIMEZONE)).strftime("%Y-%m-%d %H:%M:%S")
     txt_norm = re.sub(r"\ba\.?\s*m\.?\b", "AM", txt, flags=re.I)
     txt_norm = re.sub(r"\bp\.?\s*m\.?\b", "PM", txt_norm, flags=re.I)
-    # Reemplazar formatos tipo "13 dic. 2026 - 02:35 PM" o "13 de diciembre de 2026 14:35"
+    # Reemplazar formatos tipo "01 dic. 2026 | 12:43 PM", "13 dic. 2026 - 02:35 PM" o "13 de diciembre de 2026 14:35"
     m_es = re.search(
-        r"(\d{1,2})\s*(?:de\s+)?([a-záéíóú]+)\.?\s*(?:de\s+)?(\d{4})(?:\s*[-–,]?\s*(\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AP]M)?))?",
+        r"(\d{1,2})\s*(?:de\s+)?([a-záéíóú]+)\.?\s*(?:de\s+)?(\d{4})(?:\s*[-–,|·/]?\s*(\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AP]M)?))?",
         txt_norm, flags=re.I,
     )
     if m_es:
@@ -431,8 +431,18 @@ def _guardar(ctx, st):
             )
             return True
         datos_voucher.update(extraido)
+        if datos_voucher.get("es_comprobante_valido") is False:
+            obs = (datos_voucher.get("observacion") or "La imagen enviada no parece ser un comprobante de pago.").strip()
+            enviar_texto(
+                ctx.tel,
+                f"❌ *Imagen rechazada:* {obs}\n\n"
+                "Por favor envía la foto *JPG / JPEG* de un comprobante o voucher de pago válido (o escribe *cancelar*).",
+            )
+            return True
         if not datos_voucher.get("banco") and datos_voucher.get("banco_origen"):
             datos_voucher["banco"] = datos_voucher["banco_origen"]
+        if not datos_voucher.get("fecha_operacion") and datos_voucher.get("fecha_hora"):
+            datos_voucher["fecha_operacion"] = datos_voucher["fecha_hora"]
         if datos_voucher.get("banco"):
             datos_voucher["banco"] = _normalizar_banco(datos_voucher["banco"])
             datos_voucher["banco_origen"] = datos_voucher["banco"]
@@ -485,6 +495,8 @@ def _guardar(ctx, st):
         fecha_operacion=datos_voucher["fecha_operacion"][:60],
         banco=datos_voucher["banco"][:80],
         banco_destino=(datos_voucher.get("banco_destino") or Config.RECAUDO_BANCO_DESTINO_DEFAULT or "BCP")[:80],
+        tipo_operacion=datos_voucher.get("tipo_operacion"),
+        confianza_ia=(datos_voucher.get("confianza") or "")[:20],
         archivo=nombre_archivo,
         mime=mime,
         tamano=len(data),

@@ -128,16 +128,43 @@ def transcribir_audio(audio_bytes, mime_type="audio/ogg"):
 
 
 def _normalizar_comprobante_dict(parsed):
-    """Normaliza la salida JSON de IA para comprobantes (5 campos + alias 'banco')."""
+    """Normaliza la salida JSON del auditor de comprobantes bancarios de Perú."""
     banco_orig = str(parsed.get("banco_origen") or parsed.get("banco") or "").strip()[:80]
     banco_dest = str(parsed.get("banco_destino") or "").strip()[:80]
+    fecha_raw = str(parsed.get("fecha_hora") or parsed.get("fecha_operacion") or "").strip()[:60]
+    moneda = str(parsed.get("moneda") or "PEN").strip().upper()[:10]
+    monto_raw = parsed.get("monto")
+    if isinstance(monto_raw, (int, float)):
+        simbolo = "US$" if moneda == "USD" else "S/"
+        monto_txt = f"{simbolo} {float(monto_raw):.2f}"
+    elif monto_raw is None:
+        monto_txt = ""
+    else:
+        monto_txt = str(monto_raw).strip()[:40]
+    es_valido = parsed.get("es_comprobante_valido")
+    if es_valido is None:
+        es_valido = True
+    try:
+        tipo_op = int(parsed.get("tipo_operacion")) if parsed.get("tipo_operacion") not in (None, "") else None
+    except (TypeError, ValueError):
+        tipo_op = None
     return {
+        "es_comprobante_valido": bool(es_valido),
         "numero_operacion": str(parsed.get("numero_operacion") or "").strip()[:80],
-        "fecha_operacion": str(parsed.get("fecha_operacion") or "").strip()[:60],
+        "fecha_operacion": fecha_raw,
+        "fecha_hora": fecha_raw,
         "banco": banco_orig,
         "banco_origen": banco_orig,
         "banco_destino": banco_dest,
-        "monto": str(parsed.get("monto") or "").strip()[:40],
+        "tipo_operacion": tipo_op,
+        "monto": monto_txt[:40],
+        "moneda": moneda,
+        "cuenta_origen": str(parsed.get("cuenta_origen") or "").strip()[:60],
+        "cuenta_destino": str(parsed.get("cuenta_destino") or "").strip()[:60],
+        "titular_origen": str(parsed.get("titular_origen") or "").strip()[:120],
+        "titular_destino": str(parsed.get("titular_destino") or "").strip()[:120],
+        "confianza": str(parsed.get("confianza") or "").strip().lower()[:20],
+        "observacion": str(parsed.get("observacion") or "").strip()[:250],
     }
 
 
@@ -164,7 +191,7 @@ def _analizar_comprobante_openrouter(img_bytes, mime_limpio, prompt):
         body = {
             "model": modelo,
             "temperature": 0.0,
-            "max_tokens": 300,
+            "max_tokens": 450,
             "messages": [{
                 "role": "user",
                 "content": [
@@ -190,8 +217,7 @@ def _analizar_comprobante_openrouter(img_bytes, mime_limpio, prompt):
 
 
 def analizar_comprobante_imagen(img_bytes, mime_type="image/jpeg"):
-    """Analiza una imagen JPG/JPEG de comprobante bancario con Gemini multimodal (y respaldo OpenRouter).
-    Devuelve dict con keys: numero_operacion, fecha_operacion, banco, banco_origen, banco_destino, monto."""
+    """Analiza una imagen JPG/JPEG de comprobante bancario de Perú con Gemini multimodal (y respaldo OpenRouter)."""
     import base64
     import json
     import re
@@ -199,18 +225,36 @@ def analizar_comprobante_imagen(img_bytes, mime_type="image/jpeg"):
         return None
     mime_limpio = (mime_type or "image/jpeg").split(";", 1)[0].strip().lower()
     prompt = (
-        "Analiza esta imagen de comprobante o voucher de pago bancario/billetera en Perú "
-        "(BCP, BBVA, Interbank, Scotiabank, Yape, Plin, Banco de la Nación, etc.).\n"
-        "Extrae ÚNICAMENTE lo que sea claramente legible en la imagen y devuelve SOLO un objeto JSON válido "
-        "con exactamente estas 5 claves (usa cadena vacía \"\" si algún dato NO aparece o es ilegible; NUNCA inventes):\n"
-        '{"banco_origen": "", "banco_destino": "", "numero_operacion": "", "fecha_operacion": "", "monto": ""}\n'
-        "- banco_origen: banco o billetera desde donde se realizó el pago (usa nombre corto estándar en mayúsculas: "
-        "YAPE, PLIN, BCP, BBVA, INTERBANK, SCOTIABANK, BANCO DE LA NACION, etc.).\n"
-        "- banco_destino: banco o billetera de la cuenta que recibe el pago (ej. BCP, BBVA, INTERBANK, YAPE, PLIN). "
-        "Si es una transferencia dentro del mismo banco (ej. BCP a BCP) repite ese banco; si no aparece en la imagen deja \"\".\n"
-        "- numero_operacion: número de operación, transacción, referencia o constancia.\n"
-        "- fecha_operacion: fecha y hora de la operación, preferentemente en formato YYYY-MM-DD HH:MM:SS (o tal como aparece).\n"
-        "- monto: monto pagado con moneda (ej. S/ 350.00)."
+        "Eres un especialista en auditoría de comprobantes bancarios de Perú "
+        "(BCP, Yape, Plin, Interbank, BBVA, Scotiabank, Banco de la Nación, Pichincha, BanBif y agentes corresponsales). "
+        "Tu tarea es extraer datos exactos de la imagen del comprobante y responder ÚNICAMENTE con un objeto JSON válido sin texto adicional.\n"
+        "Analiza esta imagen de comprobante/voucher bancario de Perú y devuelve ÚNICAMENTE un objeto JSON con exactamente estas claves:\n"
+        '{\n'
+        '  "es_comprobante_valido": true,\n'
+        '  "fecha_hora": "YYYY-MM-DD HH:MM:SS",\n'
+        '  "numero_operacion": "",\n'
+        '  "banco_origen": "",\n'
+        '  "banco_destino": "",\n'
+        '  "tipo_operacion": 2,\n'
+        '  "monto": 0.00,\n'
+        '  "moneda": "PEN",\n'
+        '  "cuenta_origen": "",\n'
+        '  "cuenta_destino": "",\n'
+        '  "titular_origen": "",\n'
+        '  "titular_destino": "",\n'
+        '  "confianza": "alta",\n'
+        '  "observacion": ""\n'
+        '}\n\n'
+        "Reglas estrictas:\n"
+        '1. "fecha_hora": formato "YYYY-MM-DD HH:MM:SS" (hora en 24h; si dice p.m. convertir a 24h; si no hay segundos usar ":00"; si falta el año asumir el año actual; si no es legible dejar "").\n'
+        '2. "numero_operacion": el código/número de operación principal sin espacios ni etiquetas (en Yape usar "Nro. de operación", NO el código de seguridad de 3 dígitos).\n'
+        '3. "banco_origen": banco o billetera desde donde sale el dinero (ej: "BCP", "YAPE", "INTERBANK", "BBVA", "SCOTIABANK", "BN", "PLIN").\n'
+        '4. "banco_destino": banco donde se recibe el dinero. Si la transferencia es dentro del mismo banco (ej. BCP a BCP, depósito en agente BCP, Yape a Yape BCP), coloca ese mismo banco ("BCP"). Si es interbancaria o Yape a Plin/Interbank/BBVA, coloca el banco receptor que figure en el destino. Si no se distingue el banco destino, deja "".\n'
+        '5. "tipo_operacion": entero: 1 = AGENTE (agente BCP/Interbank/BBVA/KasNet o ventanilla física), 2 = BANCARIO-APP (transferencia desde app/web mismo banco), 3 = INTERBANCARIO (CCI o banco origen distinto a destino), 4 = YAPE / PLIN / BIM / TUKIN.\n'
+        '6. "monto": número decimal (ej. 250.00) o null si no se ve.\n'
+        '7. "confianza": "alta", "media" o "baja".\n'
+        '8. Si la imagen NO es un comprobante de pago, pon "es_comprobante_valido": false y explícalo brevemente en "observacion".\n'
+        "Responde SOLO el JSON."
     )
     if Config.GEMINI_API_KEY:
         b64 = base64.b64encode(img_bytes).decode("ascii")
@@ -222,7 +266,7 @@ def analizar_comprobante_imagen(img_bytes, mime_type="image/jpeg"):
                     {"text": prompt},
                 ],
             }],
-            "generationConfig": {"temperature": 0.0, "maxOutputTokens": 300},
+            "generationConfig": {"temperature": 0.0, "maxOutputTokens": 450},
         }
         modelos = []
         for m in (Config.GEMINI_MODEL, "gemini-3.8-flash", "gemini-2.5-flash", "gemini-2.0-flash"):

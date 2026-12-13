@@ -497,6 +497,12 @@
                             <div>💰 <strong>Monto:</strong> <span style="color:#4ade80;font-weight:700;">{{ c.monto or '—' }}</span></div>
                             <div>🔢 <strong>N° Op:</strong> <code>{{ c.numero_operacion or '—' }}</code></div>
                             <div>🕒 <strong>Fecha:</strong> {{ c.fecha_operacion or '—' }}</div>
+                            {% if c.confianza_ia or c.tipo_operacion %}
+                            <div style="font-size:11px;color:#8696a0;margin-top:2px;">
+                                {% if c.tipo_operacion %}{% set tipos_op = {1:'Agente', 2:'App Banco', 3:'Interbancario', 4:'Yape/Plin'} %}📌 {{ tipos_op.get(c.tipo_operacion, c.tipo_operacion) }}{% endif %}
+                                {% if c.confianza_ia %} · 🎯 IA: <strong>{{ c.confianza_ia }}</strong>{% endif %}
+                            </div>
+                            {% endif %}
                         </td>
                         <td>
                             <a href="{{ url_for('main.comprobante_archivo', cid=c.id) }}" target="_blank" rel="noopener" style="color:#00a884;font-weight:700;">
