@@ -8,13 +8,14 @@ Motor de Call Center Omnicanal:
 """
 import json
 import logging
+import re
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func
 
 from config import Config
-from .models import Empresa, EventoAtencion, Lead, Mensaje, Usuario, UsuarioSistema, db, utcnow
+from .models import Cita, Empresa, EventoAtencion, Lead, Mensaje, Usuario, UsuarioSistema, db, utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +75,72 @@ def parsear_horarios_empresa(emp):
             "fin": str(item.get("fin") or "18:00")[:5],
         }
     return out
+
+
+_DIAS_NOMBRES_NORM = ("lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo")
+
+
+def es_cita_para_hoy(cita, ahora_local=None):
+    """Determina si una cita pendiente/confirmada toca llamar HOY (o está atrasada y sigue abierta)."""
+    if not cita or cita.estado not in ("pendiente", "confirmada"):
+        return False
+    dt = _ahora_local(ahora_local)
+    hoy = dt.date()
+    raw = f"{cita.fecha_preferida or ''} {cita.franja or ''}".strip().lower()
+    raw_sin_tildes = (
+        raw.replace("á", "a").replace("é", "e").replace("í", "i").replace("ó", "o").replace("ú", "u")
+    )
+    if not raw_sin_tildes:
+        return True
+
+    # 1) Fecha explícita YYYY-MM-DD o DD/MM/YYYY (hoy o vencida)
+    m_iso = re.search(r"(\d{4})-(\d{2})-(\d{2})", raw_sin_tildes)
+    if m_iso:
+        try:
+            f = datetime(int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3))).date()
+            return f <= hoy
+        except ValueError:
+            pass
+    m_lat = re.search(r"(\d{1,2})/(\d{1,2})/(\d{4})", raw_sin_tildes)
+    if m_lat:
+        try:
+            f = datetime(int(m_lat.group(3)), int(m_lat.group(2)), int(m_lat.group(1))).date()
+            return f <= hoy
+        except ValueError:
+            pass
+
+    # 2) Palabras clave directas del flujo guiado
+    if any(k in raw_sin_tildes for k in ("hoy", "ahora", "inmediato", "proximo dia habil")):
+        return True
+
+    # 3) "mañana": toca hoy si la cita se creó ayer o antes
+    if "manana" in raw_sin_tildes and "hoy" not in raw_sin_tildes and "9am" not in raw_sin_tildes and "9-12" not in raw_sin_tildes:
+        if cita.creado_en:
+            creado_fecha = cita.creado_en.date()
+            return creado_fecha < hoy
+        return False
+
+    # 4) Nombre del día de la semana (ej. "sabado", "lunes")
+    dia_hoy = _DIAS_NOMBRES_NORM[dt.weekday()]
+    if dia_hoy in raw_sin_tildes:
+        return True
+    if any(d in raw_sin_tildes for d in _DIAS_NOMBRES_NORM):
+        return False
+
+    # 5) Cualquier otra cita abierta creada hoy o antes (ej. solo puso "Tarde 2pm - 6pm")
+    return True
+
+
+def citas_para_hoy(usuario_sistema=None, ahora_local=None):
+    """Devuelve las citas pendientes/confirmadas que toca llamar HOY, filtradas por rol/empresa."""
+    q = Cita.query.filter(Cita.estado.in_(("pendiente", "confirmada")))
+    if usuario_sistema and usuario_sistema.rol == "callcenter":
+        if getattr(usuario_sistema, "empresa_id", None):
+            q = q.filter((Cita.empresa_id == usuario_sistema.empresa_id) | (Cita.empresa_id.is_(None)))
+        q = q.filter((Cita.asignado_a == usuario_sistema.username) | (Cita.asignado_a.is_(None)) | (Cita.asignado_a == ""))
+    abiertas = q.order_by(Cita.creado_en.asc()).limit(200).all()
+    return [c for c in abiertas if es_cita_para_hoy(c, ahora_local=ahora_local)]
+
 
 
 def _hora_a_minutos(hhmm, default_min):
@@ -293,3 +360,69 @@ def resumen_rendimiento_asesores(dias=30):
         d["duracion_prom_seg"] = int(sum(dur) / len(dur)) if dur else 0
         out.append(d)
     return out
+
+
+_DIAS_NOMBRES_NORM = ("lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo")
+
+
+def es_cita_para_hoy(cita, ahora_local=None):
+    """Determina si una cita pendiente/confirmada toca llamar HOY (o está atrasada y sigue abierta)."""
+    if not cita or cita.estado not in ("pendiente", "confirmada"):
+        return False
+    dt = _ahora_local(ahora_local)
+    hoy = dt.date()
+    raw = f"{cita.fecha_preferida or ''} {cita.franja or ''}".strip().lower()
+    raw_sin_tildes = (
+        raw.replace("á", "a").replace("é", "e").replace("í", "i").replace("ó", "o").replace("ú", "u")
+    )
+    if not raw_sin_tildes:
+        return True
+
+    # 1) Fecha explícita YYYY-MM-DD o DD/MM/YYYY (hoy o vencida)
+    m_iso = re.search(r"(\d{4})-(\d{2})-(\d{2})", raw_sin_tildes)
+    if m_iso:
+        try:
+            f = datetime(int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3))).date()
+            return f <= hoy
+        except ValueError:
+            pass
+    m_lat = re.search(r"(\d{1,2})/(\d{1,2})/(\d{4})", raw_sin_tildes)
+    if m_lat:
+        try:
+            f = datetime(int(m_lat.group(3)), int(m_lat.group(2)), int(m_lat.group(1))).date()
+            return f <= hoy
+        except ValueError:
+            pass
+
+    # 2) Palabras clave directas del flujo guiado
+    if any(k in raw_sin_tildes for k in ("hoy", "ahora", "inmediato", "proximo dia habil")):
+        return True
+
+    # 3) "mañana": toca hoy si la cita se creó ayer o antes
+    if "manana" in raw_sin_tildes and "hoy" not in raw_sin_tildes and "9am" not in raw_sin_tildes and "9-12" not in raw_sin_tildes:
+        if cita.creado_en:
+            creado_fecha = cita.creado_en.date()
+            return creado_fecha < hoy
+        return False
+
+    # 4) Nombre del día de la semana (ej. "sabado", "lunes")
+    dia_hoy = _DIAS_NOMBRES_NORM[dt.weekday()]
+    if dia_hoy in raw_sin_tildes:
+        return True
+    if any(d in raw_sin_tildes for d in _DIAS_NOMBRES_NORM):
+        return False
+
+    # 5) Cualquier otra cita abierta creada hoy o antes (ej. solo puso "Tarde 2pm - 6pm")
+    return True
+
+
+def citas_para_hoy(usuario_sistema=None, ahora_local=None):
+    """Devuelve las citas pendientes/confirmadas que toca llamar HOY, filtradas por rol/empresa."""
+    q = Cita.query.filter(Cita.estado.in_(("pendiente", "confirmada")))
+    if usuario_sistema and usuario_sistema.rol == "callcenter":
+        if getattr(usuario_sistema, "empresa_id", None):
+            q = q.filter((Cita.empresa_id == usuario_sistema.empresa_id) | (Cita.empresa_id.is_(None)))
+        q = q.filter((Cita.asignado_a == usuario_sistema.username) | (Cita.asignado_a.is_(None)) | (Cita.asignado_a == ""))
+    abiertas = q.order_by(Cita.creado_en.asc()).limit(200).all()
+    return [c for c in abiertas if es_cita_para_hoy(c, ahora_local=ahora_local)]
+

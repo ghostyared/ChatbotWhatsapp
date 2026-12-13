@@ -62,13 +62,24 @@ def create_app(validate_config=True):
     @app.context_processor
     def inject_pendientes():
         from flask import session
-        if session.get('user_role') in ('admin', 'contabilidad'):
+        rol = session.get('user_role')
+        out = {'pendientes_comprobantes': 0, 'citas_hoy_count': 0}
+        if rol in ('admin', 'contabilidad'):
             try:
                 from .models import Comprobante
-                return {'pendientes_comprobantes': Comprobante.query.filter_by(estado='pendiente').count()}
+                out['pendientes_comprobantes'] = Comprobante.query.filter_by(estado='pendiente').count()
             except Exception:
                 db.session.rollback()
-        return {'pendientes_comprobantes': 0}
+        if rol in ('admin', 'supervisor', 'callcenter'):
+            try:
+                from .callcenter import citas_para_hoy
+                from .models import UsuarioSistema
+                uid = session.get('user_id')
+                u = db.session.get(UsuarioSistema, uid) if uid else None
+                out['citas_hoy_count'] = len(citas_para_hoy(u))
+            except Exception:
+                db.session.rollback()
+        return out
 
     @app.after_request
     def security_headers(resp):

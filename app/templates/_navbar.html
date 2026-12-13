@@ -78,7 +78,10 @@
         {% endif %}
         {% if _rol in ('admin', 'supervisor', 'callcenter') %}
         <a href="/admin/leads" class="nav-tab {{ 'active' if _p.startswith('/admin/leads') else '' }}"><i class="fa-solid fa-funnel-dollar"></i> Leads CRM</a>
-        <a href="/admin/citas" class="nav-tab {{ 'active' if _p.startswith('/admin/citas') else '' }}"><i class="fa-solid fa-calendar-check"></i> Citas</a>
+        <a href="/admin/citas" class="nav-tab {{ 'active' if _p.startswith('/admin/citas') else '' }}">
+            <i class="fa-solid fa-calendar-check"></i> Citas
+            <span id="navCitasBadge" style="{{ 'display:inline-block;' if citas_hoy_count else 'display:none;' }}background:#f59e0b;color:#0b141a;border-radius:10px;padding:1px 6px;font-size:11px;font-weight:800;" title="Citas y llamadas programadas para HOY">{{ citas_hoy_count or 0 }}</span>
+        </a>
         {% endif %}
         {% if _rol == 'supervisor' %}
         <a href="/admin/reportes/kpis.csv" class="nav-tab"><i class="fa-solid fa-file-csv"></i> KPIs CSV</a>
@@ -192,6 +195,11 @@
             if (badge) {
                 badge.textContent = d.en_cola_count || 0;
                 badge.style.display = (d.en_cola_count > 0) ? 'inline-block' : 'none';
+            }
+            const cBadge = document.getElementById('navCitasBadge');
+            if (cBadge && typeof d.citas_hoy_count === 'number') {
+                cBadge.textContent = d.citas_hoy_count;
+                cBadge.style.display = (d.citas_hoy_count > 0) ? 'inline-block' : 'none';
             }
             const actuales = new Set((d.en_cola || []).map(x => x.tel));
             if (!_primeraCargaCola && d.mi_estado === 'disponible') {

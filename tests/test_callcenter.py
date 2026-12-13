@@ -170,3 +170,33 @@ def test_callcenter_tomar_bloqueo_transferir_liberar_y_metricas(app, sent):
         assert resumen["asesor1"]["transferidos_env"] == 1
         assert resumen["asesor2"]["transferidos_rec"] == 1
         assert resumen["asesor2"]["liberados"] == 1
+
+
+def test_citas_hoy_badge_alerta_y_tomar_cita(app, client):
+    from app.models import Cita
+    with app.app_context():
+        c_hoy = Cita(telefono="51911223344", nombre="Papá Hoy", fecha_preferida="Hoy / Mañana", franja="Tarde (2pm - 6pm)", estado="pendiente")
+        c_futura = Cita(telefono="51911223355", nombre="Papá Futuro", fecha_preferida="2099-12-31", franja="Mañana", estado="pendiente")
+        c_hecha = Cita(telefono="51911223366", nombre="Papá Hecho", fecha_preferida="Hoy", estado="realizada")
+        db.session.add_all([c_hoy, c_futura, c_hecha])
+        db.session.commit()
+        cid_hoy = c_hoy.id
+
+    login(client)
+    # 1. /api/cola_alertas devuelve citas_hoy_count == 1
+    d = client.get("/api/cola_alertas").get_json()
+    assert d["citas_hoy_count"] == 1
+
+    # 2. /admin/citas?estado=hoy muestra Papá Hoy y el badge en navbar
+    html = client.get("/admin/citas?estado=hoy").get_data(as_text=True)
+    assert "Papá Hoy" in html
+    assert "Papá Futuro" not in html
+    assert 'id="navCitasBadge"' in html
+
+    # 3. Tomar cita en 1 clic la asigna al usuario actual y pasa a confirmada
+    tok = csrf_de(client, "/admin/citas?estado=hoy")
+    r = client.post(f"/admin/citas/{cid_hoy}/tomar", data={"csrf_token": tok, "filtro_estado": "hoy"}, follow_redirects=True)
+    assert r.status_code == 200
+    with app.app_context():
+        c_ok = db.session.get(Cita, cid_hoy)
+        assert c_ok.asignado_a == "admin" and c_ok.estado == "confirmada"

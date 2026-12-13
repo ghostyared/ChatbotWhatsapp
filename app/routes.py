@@ -831,7 +831,7 @@ def api_heartbeat():
 @monitor_required
 def api_cola_alertas():
     """Alertas en tiempo real de Call Center: chats en espera, chats propios y equipo en línea."""
-    from .callcenter import estado_presencia_efectivo, listar_equipo_callcenter
+    from .callcenter import citas_para_hoy, estado_presencia_efectivo, listar_equipo_callcenter
     ahora = utcnow()
     q_cola = Usuario.query.filter_by(estado_chat='en_cola')
     if g.user.rol == 'callcenter' and getattr(g.user, 'empresa_id', None):
@@ -852,11 +852,13 @@ def api_cola_alertas():
     )
     disponibles = [a for a in equipo if a['puede_tomar']]
     ocupados = [a for a in equipo if a['estado'] == 'ocupado' or (a['estado'] == 'disponible' and not a['puede_tomar'])]
+    hoy_citas = citas_para_hoy(g.user)
     return jsonify({
         "mi_estado": estado_presencia_efectivo(g.user, ahora_utc=ahora),
         "en_cola": en_cola,
         "en_cola_count": len(en_cola),
         "mis_chats_count": mis_chats,
+        "citas_hoy_count": len(hoy_citas),
         "equipo_verde": len(disponibles),
         "equipo_ocupado": len(ocupados),
         "asesores_disponibles": disponibles,
@@ -1955,21 +1957,60 @@ def ia_plantilla_eliminar(pid):
 @main.route('/admin/citas')
 @agente_required
 def admin_citas():
-    estado = request.args.get('estado', 'pendiente')
+    from .callcenter import citas_para_hoy
+    estado = request.args.get('estado', 'hoy')
+    q_txt = (request.args.get('q') or '').strip()
+    hoy_lista = citas_para_hoy(g.user)
+
     query = Cita.query
     if g.user.rol == 'callcenter' and getattr(g.user, 'empresa_id', None):
-        query = query.filter(Cita.empresa_id == g.user.empresa_id)
-    if estado in Cita.ESTADOS:
-        query = query.filter_by(estado=estado)
-    citas = query.order_by(Cita.creado_en.desc()).limit(100).all()
+        query = query.filter((Cita.empresa_id == g.user.empresa_id) | (Cita.empresa_id.is_(None)))
+    if q_txt:
+        pat = f"%{q_txt}%"
+        query = query.filter(
+            Cita.nombre.ilike(pat) | Cita.telefono.ilike(pat)
+            | Cita.dni.ilike(pat) | Cita.motivo.ilike(pat)
+        )
+
+    if estado == 'hoy':
+        if q_txt:
+            ql = q_txt.lower()
+            citas = [
+                c for c in hoy_lista
+                if ql in (c.nombre or '').lower() or ql in (c.telefono or '').lower()
+                or ql in (c.dni or '').lower() or ql in (c.motivo or '').lower()
+            ]
+        else:
+            citas = hoy_lista
+    elif estado == 'mias':
+        citas = query.filter_by(asignado_a=g.user.username).order_by(Cita.creado_en.desc()).limit(100).all()
+    else:
+        if estado in Cita.ESTADOS:
+            query = query.filter_by(estado=estado)
+        citas = query.order_by(Cita.creado_en.desc()).limit(100).all()
+
     conteos = dict(db.session.query(Cita.estado, func.count(Cita.id)).group_by(Cita.estado).all())
+    mias_count = Cita.query.filter_by(asignado_a=g.user.username).filter(Cita.estado.in_(('pendiente', 'confirmada'))).count()
     empresas_map = {e.id: e.nombre_comercial for e in Empresa.query.all()}
     agentes = [u.username for u in UsuarioSistema.query.filter(
-        UsuarioSistema.activo.is_(True), UsuarioSistema.rol.in_(('admin', 'callcenter'))
+        UsuarioSistema.activo.is_(True), UsuarioSistema.rol.in_(('admin', 'supervisor', 'callcenter'))
     ).order_by(UsuarioSistema.username.asc()).all()]
-    return render_template('citas.html', citas=citas, estado=estado, estados=Cita.ESTADOS,
+    return render_template('citas.html', citas=citas, estado=estado, estados=Cita.ESTADOS, q=q_txt,
                            conteos=conteos, total=sum(conteos.values()),
+                           citas_hoy=hoy_lista, citas_hoy_count=len(hoy_lista), mias_count=mias_count,
                            empresas_map=empresas_map, agentes=agentes)
+
+
+@main.route('/admin/citas/<int:cid>/tomar', methods=['POST'])
+@agente_required
+def cita_tomar(cid):
+    c = db.get_or_404(Cita, cid)
+    c.asignado_a = g.user.username
+    if c.estado == 'pendiente':
+        c.estado = 'confirmada'
+    db.session.commit()
+    flash(f'Tomaste la cita #{c.id} ({c.nombre or c.telefono}).', 'success')
+    return redirect(url_for('main.admin_citas', estado=request.form.get('filtro_estado', 'hoy')))
 
 
 @main.route('/admin/citas/<int:cid>/actualizar', methods=['POST'])

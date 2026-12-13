@@ -44,11 +44,90 @@
         <div class="alert"><i class="fa-solid fa-circle-info"></i> {{ msg }}</div>
         {% endfor %}
 
-        <div class="tabs">
-            <a class="tab {{ 'active' if estado == 'todos' else '' }}" href="{{ url_for('main.admin_citas', estado='todos') }}">Todas ({{ total }})</a>
-            {% for e in estados %}
-            <a class="tab {{ 'active' if estado == e else '' }}" href="{{ url_for('main.admin_citas', estado=e) }}">{{ e|replace('_',' ')|capitalize }} ({{ conteos.get(e, 0) }})</a>
-            {% endfor %}
+        <!-- Banner de Alertas de Citas para HOY -->
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;">
+            <div style="background:rgba(245,158,11,.12);border:1px solid rgba(245,158,11,.45);border-radius:10px;padding:14px 18px;display:flex;justify-content:space-between;align-items:center;">
+                <div>
+                    <div style="font-size:11.5px;text-transform:uppercase;color:#fbbf24;font-weight:700;">🔔 Toca llamar HOY</div>
+                    <div style="font-size:28px;font-weight:800;color:#fbbf24;margin-top:2px;">{{ citas_hoy_count }}</div>
+                </div>
+                <i class="fa-solid fa-bell" style="font-size:26px;color:#fbbf24;opacity:.85;"></i>
+            </div>
+            <div style="background:var(--card-bg);border:1px solid var(--border);border-radius:10px;padding:14px 18px;display:flex;justify-content:space-between;align-items:center;">
+                <div>
+                    <div style="font-size:11.5px;text-transform:uppercase;color:var(--muted);font-weight:700;">🙋 Mis citas abiertas</div>
+                    <div style="font-size:28px;font-weight:800;color:#53bdeb;margin-top:2px;">{{ mias_count }}</div>
+                </div>
+                <i class="fa-solid fa-user-check" style="font-size:24px;color:#53bdeb;opacity:.85;"></i>
+            </div>
+            <div style="background:var(--card-bg);border:1px solid var(--border);border-radius:10px;padding:14px 18px;display:flex;justify-content:space-between;align-items:center;">
+                <div>
+                    <div style="font-size:11.5px;text-transform:uppercase;color:var(--muted);font-weight:700;">✅ Realizadas</div>
+                    <div style="font-size:28px;font-weight:800;color:#4ade80;margin-top:2px;">{{ conteos.get('realizada', 0) }}</div>
+                </div>
+                <i class="fa-solid fa-circle-check" style="font-size:24px;color:#4ade80;opacity:.85;"></i>
+            </div>
+            <div style="background:var(--card-bg);border:1px solid var(--border);border-radius:10px;padding:14px 18px;display:flex;justify-content:space-between;align-items:center;">
+                <div>
+                    <div style="font-size:11.5px;text-transform:uppercase;color:var(--muted);font-weight:700;">📵 No contestó</div>
+                    <div style="font-size:28px;font-weight:800;color:#f87171;margin-top:2px;">{{ conteos.get('no_contesta', 0) }}</div>
+                </div>
+                <i class="fa-solid fa-phone-slash" style="font-size:24px;color:#f87171;opacity:.85;"></i>
+            </div>
+        </div>
+
+        {% if citas_hoy %}
+        <div style="background:#1a1e16;border:1px solid rgba(245,158,11,.45);border-radius:10px;padding:14px 18px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+                <strong style="color:#fbbf24;font-size:14px;"><i class="fa-solid fa-phone-volume"></i> Agenda prioritaria de HOY ({{ citas_hoy_count }} por contactar)</strong>
+                <small style="color:var(--muted);">Pulsa <strong>Tomar</strong> para asignártela, <strong>Llamar</strong> o <strong>✅ Realizada</strong> en 1 clic.</small>
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:10px;">
+                {% for ch in citas_hoy[:6] %}
+                <div style="background:var(--card-bg);border:1px solid var(--border);border-radius:8px;padding:11px 13px;display:flex;flex-direction:column;gap:6px;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                        <strong style="font-size:13.5px;">{{ ch.nombre or ch.telefono }}</strong>
+                        <span class="badge b-{{ ch.estado }}">{{ ch.estado|upper }}</span>
+                    </div>
+                    <div style="font-size:12px;color:#00a884;font-weight:700;">🕒 {{ ch.franja or ch.fecha_preferida or 'Hoy' }} · {{ empresas_map.get(ch.empresa_id, 'General') }}</div>
+                    <div style="font-size:12px;color:var(--muted);">{{ (ch.motivo or 'Solicitud de llamada')[:90] }}</div>
+                    <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:4px;">
+                        <a href="tel:+{{ ch.telefono|replace('+','')|replace(' ','') }}" class="btn btn-green"><i class="fa-solid fa-phone"></i> Llamar</a>
+                        <a href="{{ url_for('main.monitor', tel=ch.telefono) }}" class="btn btn-blue"><i class="fa-solid fa-comments"></i> Chat</a>
+                        {% if not ch.asignado_a %}
+                        <form method="POST" action="{{ url_for('main.cita_tomar', cid=ch.id) }}" style="display:inline;">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <input type="hidden" name="filtro_estado" value="{{ estado }}">
+                            <button type="submit" class="btn btn-amber">✋ Tomar</button>
+                        </form>
+                        {% endif %}
+                        <form method="POST" action="{{ url_for('main.cita_actualizar', cid=ch.id) }}" style="display:inline;">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <input type="hidden" name="filtro_estado" value="{{ estado }}">
+                            <input type="hidden" name="estado" value="realizada">
+                            <button type="submit" class="btn" style="background:rgba(34,197,94,.2);color:#4ade80;border:1px solid rgba(34,197,94,.4);">✅ Lista</button>
+                        </form>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+        {% endif %}
+
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+            <div class="tabs">
+                <a class="tab {{ 'active' if estado == 'hoy' else '' }}" href="{{ url_for('main.admin_citas', estado='hoy', q=q) }}" style="{{ 'border-color:#f59e0b;color:#fbbf24;' if estado != 'hoy' else '' }}">🔔 Para HOY ({{ citas_hoy_count }})</a>
+                <a class="tab {{ 'active' if estado == 'mias' else '' }}" href="{{ url_for('main.admin_citas', estado='mias', q=q) }}">🙋 Mis citas ({{ mias_count }})</a>
+                <a class="tab {{ 'active' if estado == 'todos' else '' }}" href="{{ url_for('main.admin_citas', estado='todos', q=q) }}">Todas ({{ total }})</a>
+                {% for e in estados %}
+                <a class="tab {{ 'active' if estado == e else '' }}" href="{{ url_for('main.admin_citas', estado=e, q=q) }}">{{ e|replace('_',' ')|capitalize }} ({{ conteos.get(e, 0) }})</a>
+                {% endfor %}
+            </div>
+            <form method="GET" action="/admin/citas" style="display:flex;gap:6px;">
+                <input type="hidden" name="estado" value="{{ estado }}">
+                <input type="text" name="q" value="{{ q or '' }}" placeholder="Buscar nombre, DNI, teléfono..." style="min-width:200px;">
+                <button type="submit" class="btn btn-blue"><i class="fa-solid fa-magnifying-glass"></i></button>
+            </form>
         </div>
 
         <div class="card">
@@ -87,15 +166,24 @@
                             <select name="asignado_a"><option value="">Sin asignar</option>{% for a in agentes %}<option value="{{ a }}" {{ 'selected' if c.asignado_a == a else '' }}>{{ a }}</option>{% endfor %}</select>
                             <button type="submit" class="btn btn-green">Guardar</button>
                         </form>
-                        <form method="POST" action="{{ url_for('main.cita_recordar', cid=c.id) }}">
-                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                            <input type="hidden" name="filtro_estado" value="{{ estado }}">
-                            <button type="submit" class="btn btn-amber"><i class="fa-brands fa-whatsapp"></i> Enviar recordatorio</button>
-                        </form>
+                        <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                            {% if not c.asignado_a %}
+                            <form method="POST" action="{{ url_for('main.cita_tomar', cid=c.id) }}">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <input type="hidden" name="filtro_estado" value="{{ estado }}">
+                                <button type="submit" class="btn btn-blue">✋ Tomar cita</button>
+                            </form>
+                            {% endif %}
+                            <form method="POST" action="{{ url_for('main.cita_recordar', cid=c.id) }}">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <input type="hidden" name="filtro_estado" value="{{ estado }}">
+                                <button type="submit" class="btn btn-amber"><i class="fa-brands fa-whatsapp"></i> Recordar</button>
+                            </form>
+                        </div>
                     </td>
                 </tr>
                 {% else %}
-                <tr><td colspan="6" style="text-align:center;color:var(--muted);padding:26px;">No hay citas registradas en este estado.</td></tr>
+                <tr><td colspan="6" style="text-align:center;color:var(--muted);padding:26px;">No hay citas registradas en esta vista.</td></tr>
                 {% endfor %}
                 </tbody>
             </table>
