@@ -270,6 +270,11 @@ def continuar(ctx, st):
     if st.paso == "dni":
         dni = (ctx.txt or "").strip() if ctx.tipo == "text" else ""
         if not (dni.isdigit() and len(dni) in Config.ID_LENGTHS):
+            # Si el usuario escribió una pregunta o frase normal (cambió de tema), salir del flujo en vez de atraparlo pidiendo DNI
+            palabras = [p for p in dni.split() if any(ch.isalpha() for ch in p)]
+            if ctx.tipo == "text" and (len(palabras) >= 2 or "?" in dni or "¿" in dni):
+                estado.terminar(ctx.tel)
+                return False
             largos = " o ".join(str(n) for n in Config.ID_LENGTHS)
             enviar_texto(ctx.tel, f"El DNI debe tener {largos} dígitos y solo números. Inténtalo de nuevo o escribe *cancelar*.")
             return True

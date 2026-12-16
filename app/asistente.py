@@ -101,7 +101,11 @@ HERRAMIENTAS = [
      "parameters": {"type": "object", "properties": {
          "intencion": {"type": "string", "description": "Opcional: notas, pagos o general"}}}},
     {"name": "iniciar_envio_comprobante",
-     "description": "Úsala si el usuario quiere enviar o subir un comprobante/voucher de pago ya realizado.",
+     "description": (
+         "Úsala ÚNICAMENTE si el usuario afirma explícitamente que YA realizó un pago y quiere enviar/subir AHORA MISMO "
+         "la foto de su comprobante o voucher. NUNCA la uses si pregunta precios, pensiones, cuentas bancarias, Yape/Plin, "
+         "medios de pago o cómo/dónde pagar."
+     ),
      "parameters": {"type": "object", "properties": {}}},
     {"name": "registrar_duda_sin_contexto",
      "description": ("Úsala SIEMPRE que el usuario haga una pregunta específica sobre la institución cuya respuesta NO esté en la información oficial "
@@ -112,8 +116,12 @@ HERRAMIENTAS = [
          "required": ["pregunta"]}},
 ]
 
+_PREGUNTA_INFORMATIVA = re.compile(
+    r"^\s*[¿?]?\s*(?:c[oó]mo|d[oó]nde|cu[aá]l(?:es)?|qu[eé]|cu[aá]nto|aceptan|tienen|se\s+puede)\b",
+    re.I,
+)
 _INTENCION_COMPROBANTE = re.compile(
-    r"\b(?:enviar|subir|mandar|adjuntar|registrar|pasar)\s+(?:mi\s+|un\s+|el\s+)?(?:comprobante|voucher|boucher|baucher|recibo|pago|constancia)\b|\bya\s+pagu[eé]\b",
+    r"\b(?:enviar|subir|mandar|adjuntar|registrar|pasar)\s+(?:mi\s+|un\s+|el\s+)?(?:comprobante|voucher|boucher|baucher|recibo|constancia)\b|\bya\s+pagu[eé]\b",
     re.I,
 )
 _INTENCION_NOTAS = re.compile(
@@ -135,7 +143,7 @@ def _detectar_intencion_directa(txt):
     t = (txt or "").strip()
     if not t:
         return None
-    if _INTENCION_COMPROBANTE.search(t):
+    if _INTENCION_COMPROBANTE.search(t) and not _PREGUNTA_INFORMATIVA.search(t):
         return "comprobante"
     if _INTENCION_NOTAS.search(t):
         return "notas"

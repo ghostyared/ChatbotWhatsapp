@@ -293,3 +293,19 @@ def test_normalizacion_bancos_y_fechas_espanol_yape():
     })
     assert norm["banco_origen"] == "YAPE" and norm["banco_destino"] == "BCP"
     assert norm["monto"] == "S/ 20.00" and norm["tipo_operacion"] == 4 and norm["confianza"] == "alta"
+
+
+def test_no_disparar_comprobante_en_preguntas_informativas_ni_atrapar_en_dni(app, sent):
+    from app.asistente import _detectar_intencion_directa
+    # Preguntas informativas sobre pagos NO deben disparar flujo de comprobante
+    assert _detectar_intencion_directa("¿Cómo puedo registrar un pago?") is None
+    assert _detectar_intencion_directa("¿Dónde puedo enviar el comprobante?") is None
+    assert _detectar_intencion_directa("quiero subir mi comprobante de pago") == "comprobante"
+
+    # Si el usuario estaba en paso 'dni' de comprobante y escribe una pregunta nueva, sale del flujo sin quedar atrapado
+    with app.app_context():
+        tel = "51933445566"
+        bot_logic.brain_gethi(tel, "Botón: Comprobante", "comp_enviar", "Padre", tipo="interactive")
+        sent.clear()
+        bot_logic.brain_gethi(tel, "¿Cuánto cuesta la pensión de primaria?", "", "Padre", tipo="text")
+        assert not any("El DNI debe tener" in str(m) for m in sent)
