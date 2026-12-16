@@ -519,14 +519,30 @@ class ApiEndpoint(db.Model):
             dict(
                 clave="registrar_comprobante",
                 nombre="Subir Comprobante a Recaudo (SubirComprobante.php)",
-                descripcion="Al aprobar un comprobante en /admin/comprobantes, lo envía al sistema de recaudo y reenvía la boleta PDF al WhatsApp del usuario.",
+                descripcion=(
+                    "Envía el comprobante JPG al portal control.mariategui.edu.pe (devuelve pendiente_aprobacion + id_pago_padre). "
+                    "Al aprobarse allá, el webhook entrante envía la boleta PDF por WhatsApp."
+                ),
                 metodo="POST",
                 url=f"{base_url}/SubirComprobante.php" if base_url else "https://api.mariategui.edu.pe/SubirComprobante.php",
                 auth_header=Config.ACAD_AUTH_HEADER or "Authorization",
                 auth_scheme=Config.ACAD_AUTH_SCHEME or "Bearer",
                 token=tok,
                 headers_json='{"Content-Type": "application/json"}',
-                body_template='{\n  "Dni": "{dni}",\n  "incluir_pdf_base64": true\n}',
+                body_template=(
+                    '{\n'
+                    '  "Dni": "{dni}",\n'
+                    '  "imagen_base64": "data:image/jpeg;base64,...",\n'
+                    '  "numero_operacion": "{numero_operacion}",\n'
+                    '  "fecha_hora_op": "{fecha_hora_op}",\n'
+                    '  "banco_origen": "{banco_origen}",\n'
+                    '  "banco_destino": "{banco_destino}",\n'
+                    '  "tipo_banco": "{banco_origen}",\n'
+                    '  "telefono_whatsapp": "{telefono}",\n'
+                    '  "incluir_pdf_base64": true,\n'
+                    '  "items": [{"IdCuota": 0, "Monto": 0.00, "Mora": 0, "Detalle": "Enviado por WhatsApp"}]\n'
+                    '}'
+                ),
                 timeout=20,
                 activo=bool(base_url),
             ),

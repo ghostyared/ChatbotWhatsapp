@@ -2502,12 +2502,19 @@ def admin_endpoints():
             'variables': vars_usadas,
             'actualizado': (f"{to_local(e.actualizado_en)} por {e.actualizado_por}" if e.actualizado_en and e.actualizado_por else (to_local(e.actualizado_en) if e.actualizado_en else '')),
         })
+    wh_tok = Config.RECAUDO_WEBHOOK_TOKEN or env_tok
+    wh_origen = 'RECAUDO_WEBHOOK_TOKEN' if Config.RECAUDO_WEBHOOK_TOKEN else ('ACAD_API_TOKEN' if env_tok else 'ninguno')
+    recaudo_webhook_url = request.url_root.rstrip('/') + url_for('main.webhook_recaudo_comprobante')
     return render_template(
         'endpoints.html',
         endpoints=ep_data,
         variables_catalogo=ep_cli.VARIABLES_ALUMNO,
         total_activos=sum(1 for x in ep_data if x['activo']),
         env_token_set=bool(env_tok),
+        recaudo_webhook_url=recaudo_webhook_url,
+        recaudo_webhook_origen=wh_origen,
+        recaudo_webhook_mask=_enmascarar_token(wh_tok) if wh_tok else '',
+        recaudo_auto_enviar=Config.RECAUDO_AUTO_ENVIAR,
     )
 
 

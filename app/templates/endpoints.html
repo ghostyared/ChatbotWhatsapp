@@ -238,6 +238,70 @@
             {% endfor %}
         </div>
 
+        <!-- Webhook Entrante de Recaudo (control.mariategui.edu.pe -> EVO) -->
+        <div class="ep-card" style="border-color:rgba(83,189,235,0.45);background:linear-gradient(180deg,#111b21 0%,#0f1c24 100%);">
+            <div class="ep-top">
+                <div class="ep-title">
+                    <span class="method-badge m-POST">WEBHOOK ENTRANTE</span>
+                    <h3>Aprobación / Desaprobación desde Portal Secretaría (control.mariategui.edu.pe)</h3>
+                    <span class="ep-clave">webhook_recaudo_comprobante</span>
+                </div>
+                <span class="status-pill {{ 'status-on' if recaudo_webhook_origen != 'ninguno' else 'status-off' }}">
+                    {{ '● Listo para recibir' if recaudo_webhook_origen != 'ninguno' else '○ Falta token .env' }}
+                </span>
+            </div>
+            <p class="ep-desc">
+                Cuando el padre envía su voucher JPG, EVO lo envía automáticamente a <code>SubirComprobante.php</code>
+                (<code>RECAUDO_AUTO_ENVIAR={{ 'true' if recaudo_auto_enviar else 'false' }}</code>) recibiendo
+                <code>pendiente_aprobacion: true</code> e <code>id_pago_padre</code>. Cuando secretaría aprueba o desaprueba en
+                <strong>control.mariategui.edu.pe</strong>, debe hacer <code>POST</code> a esta URL para entregar la boleta PDF o el motivo de rechazo por WhatsApp:
+            </p>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <div class="ep-url" id="recaudoWebhookUrl" style="flex:1;color:#53bdeb;">{{ recaudo_webhook_url }}</div>
+                <button type="button" class="btn-sm btn-test" onclick="navigator.clipboard.writeText(document.getElementById('recaudoWebhookUrl').textContent.trim());this.textContent='✔ Copiado';setTimeout(()=>this.innerHTML='<i class=\'fa-regular fa-copy\'></i> Copiar URL',1600);">
+                    <i class="fa-regular fa-copy"></i> Copiar URL
+                </button>
+            </div>
+            <div class="ep-meta">
+                <span><strong>Header Auth:</strong> <code>Authorization: Bearer &lt;token&gt;</code> (o <code>X-Webhook-Token</code>)</span>
+                <span>
+                    <strong>Token activo:</strong>
+                    {% if recaudo_webhook_origen != 'ninguno' %}
+                    <span style="color:#22c55e;">{{ recaudo_webhook_origen }} ({{ recaudo_webhook_mask }})</span>
+                    {% else %}
+                    <span style="color:#ef4444;">Configura RECAUDO_WEBHOOK_TOKEN o ACAD_API_TOKEN en .env</span>
+                    {% endif %}
+                </span>
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px;">
+                <div>
+                    <small style="color:#4ade80;font-weight:700;display:block;margin-bottom:4px;">✅ Payload cuando secretaría APRUEBA (envía PDF por WhatsApp)</small>
+                    <pre class="ep-body-pre" style="max-height:190px;">{
+  "evento": "aprobado",
+  "id_pago_padre": 12,
+  "id_recaudo_h": 13275,
+  "boleta_numero": "B001-00004704",
+  "estudiante": "PEREZ GOMEZ JUAN",
+  "total_monto": 350,
+  "pdf_nombre_archivo": "B001-00004704.pdf",
+  "pdf_url": "https://control.mariategui.edu.pe/.../B001-00004704.pdf",
+  "pdf_base64": "JVBERi0xLjQK...",
+  "revisado_por": "secretaria_ana"
+}</pre>
+                </div>
+                <div>
+                    <small style="color:#f87171;font-weight:700;display:block;margin-bottom:4px;">❌ Payload cuando secretaría DESAPRUEBA / RECHAZA</small>
+                    <pre class="ep-body-pre" style="max-height:190px;color:#fecaca;">{
+  "evento": "desaprobado",
+  "id_pago_padre": 12,
+  "motivo": "El monto del voucher no coincide con la cuota",
+  "estado_texto": "RECHAZADO",
+  "revisado_por": "secretaria_ana"
+}</pre>
+                </div>
+            </div>
+        </div>
+
         <div class="ep-grid">
             {% for ep in endpoints %}
             <div class="ep-card {% if not ep.activo %}inactive{% endif %}">
