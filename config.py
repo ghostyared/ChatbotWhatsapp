@@ -154,6 +154,8 @@ class Config:
     COMPROBANTE_ALMACEN = _str("COMPROBANTE_ALMACEN", "bd").lower()      # bd = en PostgreSQL (con los respaldos de la BD) | disco = carpeta/volumen
     INTRANET_URL = _str("INTRANET_URL", "https://intranet.mariategui.edu.pe")
     RECAUDO_BANCO_DESTINO_DEFAULT = _str("RECAUDO_BANCO_DESTINO_DEFAULT", "BCP")
+    RECAUDO_WEBHOOK_TOKEN = os.environ.get("RECAUDO_WEBHOOK_TOKEN", "").strip()  # token Bearer para POST /api/webhooks/recaudo/comprobante (respaldo: ACAD_API_TOKEN)
+    RECAUDO_AUTO_ENVIAR = _bool("RECAUDO_AUTO_ENVIAR", True)  # envía el comprobante a SubirComprobante.php apenas el padre lo confirma
 
     # --- CATÁLOGO DE SEDES (API propia: sedes, precios, vacantes, aulas) ---
     CAT_API_URL = _str("CAT_API_URL").rstrip("/")

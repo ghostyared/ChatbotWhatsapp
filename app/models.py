@@ -129,6 +129,7 @@ class Comprobante(db.Model):
     tipo_operacion = db.Column(db.Integer, nullable=True)     # 1=AGENTE, 2=BANCARIO-APP, 3=INTERBANCARIO, 4=YAPE/PLIN
     confianza_ia = db.Column(db.String(20), default='')       # alta | media | baja
     id_recaudo_h = db.Column(db.Integer, nullable=True)
+    id_pago_padre = db.Column(db.Integer, nullable=True, index=True)
     boleta_numero = db.Column(db.String(40), default='')
     recaudo_hash = db.Column(db.String(80), default='')
     pdf_url = db.Column(db.String(500), default='')

@@ -1650,6 +1650,14 @@ def comprobante_revisar(cid):
         if not recaudo_res["ok"]:
             flash(f'No se pudo registrar {c.codigo} en Recaudo: {recaudo_res["error"]}', 'danger')
             return redirect(destino)
+        if recaudo_res.get("pendiente_aprobacion"):
+            db.session.commit()
+            flash(
+                f'{c.codigo} enviado a control.mariategui.edu.pe (ID #{c.id_pago_padre or "-"} · '
+                f'{c.recaudo_estado or "PENDIENTE_REVISION"}). Queda a la espera de aprobación en el portal de secretaría.',
+                'info',
+            )
+            return redirect(destino)
         c.estado, c.motivo = 'aprobado', None
         intranet = (Config.INTRANET_URL or "https://intranet.mariategui.edu.pe").replace("https://", "").replace("http://", "").rstrip("/")
         aviso = (
@@ -1682,6 +1690,127 @@ def comprobante_revisar(cid):
     else:
         flash(f'{c.codigo} {c.estado}{boleta_txt}, pero NO se pudo avisar por WhatsApp (¿pasaron más de 24 h desde su último mensaje?).', 'warning')
     return redirect(destino)
+
+
+@main.route('/api/webhooks/recaudo/comprobante', methods=['POST'])
+@csrf.exempt
+@limiter.exempt
+def webhook_recaudo_comprobante():
+    """Webhook entrante para control.mariategui.edu.pe cuando secretaría aprueba o desaprueba un comprobante."""
+    from .flujos.comprobante import enviar_boleta_whatsapp
+
+    token_esperado = (Config.RECAUDO_WEBHOOK_TOKEN or Config.ACAD_API_TOKEN or "").strip()
+    if not token_esperado:
+        logger.error("Webhook recaudo rechazado: falta RECAUDO_WEBHOOK_TOKEN / ACAD_API_TOKEN en .env")
+        return jsonify({"success": False, "error": "Webhook no configurado en el servidor"}), 503
+
+    auth_hdr = (request.headers.get("Authorization") or "").strip()
+    if auth_hdr.lower().startswith("bearer "):
+        token_recibido = auth_hdr[7:].strip()
+    else:
+        token_recibido = (request.headers.get("X-Webhook-Token") or "").strip()
+
+    if not token_recibido or not hmac.compare_digest(token_recibido.encode(), token_esperado.encode()):
+        return jsonify({"success": False, "error": "Unauthorized"}), 401
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"success": False, "error": "JSON inválido"}), 400
+
+    # 1. Localizar el comprobante (prioridad: id_pago_padre -> codigo -> numero_operacion -> dni/telefono)
+    c = None
+    id_pp = data.get("id_pago_padre")
+    if id_pp is not None and str(id_pp).strip().isdigit():
+        c = Comprobante.query.filter_by(id_pago_padre=int(str(id_pp).strip())).order_by(Comprobante.id.desc()).first()
+    if not c and data.get("codigo"):
+        m_cod = re.search(r"(\d+)$", str(data["codigo"]).strip())
+        if m_cod:
+            c = db.session.get(Comprobante, int(m_cod.group(1)))
+    if not c and data.get("numero_operacion"):
+        c = Comprobante.query.filter_by(numero_operacion=str(data["numero_operacion"]).strip()).order_by(Comprobante.id.desc()).first()
+    if not c and (data.get("dni") or data.get("Dni")):
+        dni_q = str(data.get("dni") or data.get("Dni")).strip()
+        q = Comprobante.query.filter_by(dni_estudiante=dni_q)
+        tel_q = str(data.get("telefono_whatsapp") or data.get("telefono") or "").strip()
+        if tel_q:
+            q = q.filter_by(telefono=tel_q)
+        c = q.order_by(Comprobante.id.desc()).first()
+
+    if not c:
+        return jsonify({"success": False, "error": "Comprobante no encontrado"}), 404
+
+    # 2. Determinar acción (aprobado vs rechazado/desaprobado)
+    raw_ev = str(data.get("evento") or data.get("accion") or data.get("estado") or data.get("estado_texto") or "").strip().lower()
+    aprob_flag = data.get("aprobado")
+    if aprob_flag is True or raw_ev in ("aprobado", "aprobar", "approved", "aceptado", "validado", "1"):
+        nuevo_estado = "aprobado"
+    elif aprob_flag is False or raw_ev in ("rechazado", "rechazar", "desaprobado", "desaprobar", "observado", "anulado", "rejected", "2"):
+        nuevo_estado = "rechazado"
+    else:
+        return jsonify({"success": False, "error": "Indica evento/estado ('aprobado' o 'rechazado')"}), 400
+
+    # Idempotencia: si ya estaba en el mismo estado final, no reenviamos spam por WhatsApp
+    if c.estado == nuevo_estado:
+        return jsonify({
+            "success": True,
+            "duplicado": True,
+            "codigo": c.codigo,
+            "id_pago_padre": c.id_pago_padre,
+            "estado": c.estado,
+            "boleta_numero": c.boleta_numero or "",
+        }), 200
+
+    revisado_por = str(data.get("revisado_por") or data.get("usuario") or "control.mariategui").strip()[:50]
+    if id_pp is not None and str(id_pp).strip().isdigit() and not c.id_pago_padre:
+        c.id_pago_padre = int(str(id_pp).strip())
+    c.revisado_por = revisado_por
+    c.revisado_en = utcnow()
+
+    if nuevo_estado == "aprobado":
+        c.estado = "aprobado"
+        c.motivo = None
+        if data.get("id_recaudo_h") is not None:
+            c.id_recaudo_h = data.get("id_recaudo_h")
+        if data.get("boleta_numero"):
+            c.boleta_numero = str(data.get("boleta_numero"))[:40]
+        if data.get("hash"):
+            c.recaudo_hash = str(data.get("hash"))[:80]
+        if data.get("pdf_url"):
+            c.pdf_url = str(data.get("pdf_url"))[:500]
+        if data.get("voucher_url"):
+            c.voucher_url = str(data.get("voucher_url"))[:500]
+        c.recaudo_estado = str(data.get("estado_texto") or "APROBADO")[:40]
+        db.session.commit()
+        disparar_evento('comprobante.approved', {
+            "id": c.id, "codigo": c.codigo, "id_pago_padre": c.id_pago_padre,
+            "dni": c.dni_estudiante, "telefono": c.telefono,
+            "revisado_por": revisado_por, "boleta_numero": c.boleta_numero or "", "id_recaudo_h": c.id_recaudo_h,
+        })
+        resp = enviar_boleta_whatsapp(c, data)
+    else:
+        motivo = str(data.get("motivo") or data.get("observacion") or "Comprobante no validado por secretaría.").strip()[:300]
+        c.estado = "rechazado"
+        c.motivo = motivo
+        c.recaudo_estado = str(data.get("estado_texto") or "RECHAZADO")[:40]
+        db.session.commit()
+        aviso = (
+            f"⚠️ Tu comprobante *{c.codigo}* fue observado por secretaría:\n"
+            f"📝 _{motivo}_\n\n"
+            "Puedes enviar nuevamente un comprobante válido desde el menú *Soy estudiante → Enviar comprobante*."
+        )
+        resp = enviar_texto(c.telefono, aviso)
+
+    wa_ok = bool(resp is not None and resp.status_code == 200)
+    logger.info("Webhook recaudo procesado: %s -> %s (id_pago_padre=%s, wa_ok=%s)", c.codigo, c.estado, c.id_pago_padre, wa_ok)
+    return jsonify({
+        "success": True,
+        "duplicado": False,
+        "codigo": c.codigo,
+        "id_pago_padre": c.id_pago_padre,
+        "estado": c.estado,
+        "boleta_numero": c.boleta_numero or "",
+        "whatsapp_enviado": wa_ok,
+    }), 200
 
 
 @main.route('/admin/leads')

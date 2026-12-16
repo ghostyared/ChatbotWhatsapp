@@ -382,6 +382,18 @@ def continuar(ctx, st):
 
 
 def _enviar_confirmacion_final(tel, c):
+    recaudo_res = None
+    if Config.RECAUDO_AUTO_ENVIAR and not c.id_pago_padre and not c.id_recaudo_h and c.id_cuota:
+        recaudo_res = enviar_a_recaudo(c)
+        if recaudo_res.get("ok") and not recaudo_res.get("skipped"):
+            if not recaudo_res.get("pendiente_aprobacion"):
+                c.estado = "aprobado"
+                c.revisado_por = "recaudo_auto"
+            db.session.commit()
+            if not recaudo_res.get("pendiente_aprobacion") and recaudo_res.get("data"):
+                enviar_boleta_whatsapp(c, recaudo_res["data"])
+                return
+
     detalles = []
     if c.estudiante_nombre:
         detalles.append(f"👤 *Estudiante:* {c.estudiante_nombre}")
@@ -393,11 +405,13 @@ def _enviar_confirmacion_final(tel, c):
         detalles.append(f"🔢 *N° Operación:* {c.numero_operacion or '-'} · 🕒 *Fecha:* {c.fecha_operacion or '-'}")
     if c.nota:
         detalles.append(f"📝 *Observación:* {c.nota}")
+    if c.id_pago_padre:
+        detalles.append(f"🗂️ *Registro Control:* #{c.id_pago_padre} ({c.recaudo_estado or 'PENDIENTE_REVISION'})")
     bloque_det = ("\n" + "\n".join(detalles) + "\n") if detalles else "\n"
     enviar_botones(
         tel,
         f"✅ Recibimos tu comprobante *{c.codigo}* correctamente.{bloque_det}\n"
-        "Tu pago está siendo *validado y procesado por el equipo interno*. Te avisaremos por este chat apenas sea confirmado.",
+        "Tu pago está siendo *validado y procesado por el equipo interno*. Te avisaremos por este chat con tu boleta apenas sea aprobado.",
         [("comp_enviar", "📤 Enviar otro"), ("acc_deudas", "💳 Mis pagos"), ("CMD_MAIN_MENU", "🏠 Menú Principal")],
     )
 
@@ -664,19 +678,27 @@ def enviar_a_recaudo(
     c.id_cuota = id_cuota_int
     c.banco = banco_origen[:80]
     c.banco_destino = banco_destino[:80]
-    c.id_recaudo_h = data.get("id_recaudo_h")
-    c.boleta_numero = str(data.get("boleta_numero") or "")[:40]
-    c.recaudo_hash = str(data.get("hash") or "")[:80]
-    c.pdf_url = str(data.get("pdf_url") or "")[:500]
-    c.voucher_url = str(data.get("voucher_url") or "")[:500]
-    c.recaudo_estado = str(data.get("estado_texto") or "")[:40]
+    if data.get("id_pago_padre") is not None:
+        c.id_pago_padre = data.get("id_pago_padre")
+    if data.get("id_recaudo_h") is not None:
+        c.id_recaudo_h = data.get("id_recaudo_h")
+    if data.get("boleta_numero"):
+        c.boleta_numero = str(data.get("boleta_numero") or "")[:40]
+    if data.get("hash"):
+        c.recaudo_hash = str(data.get("hash") or "")[:80]
+    if data.get("pdf_url"):
+        c.pdf_url = str(data.get("pdf_url") or "")[:500]
+    if data.get("voucher_url"):
+        c.voucher_url = str(data.get("voucher_url") or "")[:500]
+    c.recaudo_estado = str(data.get("estado_texto") or ("PENDIENTE_REVISION" if data.get("pendiente_aprobacion") else ""))[:40]
     if data.get("estudiante") and not c.estudiante_nombre:
         c.estudiante_nombre = str(data["estudiante"])[:160]
+    pend_aprob = bool(data.get("pendiente_aprobacion"))
     logger.info(
-        "Comprobante %s registrado en recaudo: boleta=%s id_recaudo_h=%s",
-        c.codigo, c.boleta_numero, c.id_recaudo_h,
+        "Comprobante %s enviado a recaudo: pendiente_aprobacion=%s id_pago_padre=%s boleta=%s id_recaudo_h=%s",
+        c.codigo, pend_aprob, c.id_pago_padre, c.boleta_numero, c.id_recaudo_h,
     )
-    return {"skipped": False, "ok": True, "data": data, "error": ""}
+    return {"skipped": False, "ok": True, "pendiente_aprobacion": pend_aprob, "data": data, "error": ""}
 
 
 def enviar_boleta_whatsapp(c, recaudo_data):

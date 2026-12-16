@@ -309,3 +309,103 @@ def test_no_disparar_comprobante_en_preguntas_informativas_ni_atrapar_en_dni(app
         sent.clear()
         bot_logic.brain_gethi(tel, "¿Cuánto cuesta la pensión de primaria?", "", "Padre", tipo="text")
         assert not any("El DNI debe tener" in str(m) for m in sent)
+
+
+def test_flujo_pendiente_aprobacion_y_webhook_control_aprueba_y_rechaza(app, client, sent, monkeypatch):
+    jpg_bytes = b"\xff\xd8\xff\xe0" + b"FAKE_JPEG_CONTROL"
+    fake_pdf = b"%PDF-1.4\n%Boleta Control B001-00009999\n%%EOF"
+    fake_pdf_b64 = base64.b64encode(fake_pdf).decode("ascii")
+    monkeypatch.setattr(Config, "RECAUDO_WEBHOOK_TOKEN", "secret-webhook-recaudo")
+    monkeypatch.setattr(comp_mod, "subir_media", lambda b, m, fn: "MEDIA_PDF_9999")
+    monkeypatch.setattr(
+        ep_cli.requests, "request",
+        lambda m, u, **kw: _FakeResp(200, {
+            "success": True,
+            "pendiente_aprobacion": True,
+            "id_pago_padre": 12,
+            "origen": "WHATSAPP",
+            "estado": 0,
+            "estado_texto": "PENDIENTE_REVISION",
+            "pdf_generado": False,
+            "pdf_url": None,
+        }),
+    )
+
+    with app.app_context():
+        ApiEndpoint.seed()
+        ep = ApiEndpoint.query.filter_by(clave="registrar_comprobante").first()
+        ep.url = "https://api.mariategui.edu.pe/SubirComprobante.php"
+        ep.activo = True
+        c = Comprobante(
+            telefono="51988112200", dni_estudiante="78744420", estudiante_nombre="PEREZ GOMEZ JUAN",
+            periodo_nombre="2026-I - Colegio Comas", cuota_nombre="Pensión Abril (S/ 350.00)",
+            id_cuota=1450, monto="S/ 350.00", numero_operacion="00998877", fecha_operacion="2026-12-16 14:35:00",
+            banco="YAPE", banco_destino="BCP", archivo="ctrl.jpg", mime="image/jpeg",
+            tamano=len(jpg_bytes), sha256="ctrl123", contenido=jpg_bytes,
+        )
+        db.session.add(c)
+        db.session.commit()
+        cid = c.id
+
+        # 1. Al confirmar comprobante, se envía automáticamente a SubirComprobante.php y queda PENDIENTE_REVISION con id_pago_padre=12
+        comp_mod._enviar_confirmacion_final(c.telefono, c)
+        c_ref = db.session.get(Comprobante, cid)
+        assert c_ref.id_pago_padre == 12
+        assert c_ref.estado == "pendiente"
+        assert c_ref.recaudo_estado == "PENDIENTE_REVISION"
+
+    # 2. Webhook sin token -> 401
+    assert client.post("/api/webhooks/recaudo/comprobante", json={"id_pago_padre": 12, "evento": "aprobado"}).status_code == 401
+
+    # 3. Secretaría aprueba en control.mariategui.edu.pe -> Webhook actualiza a aprobado y envía PDF por WhatsApp
+    sent.clear()
+    r_ok = client.post(
+        "/api/webhooks/recaudo/comprobante",
+        headers={"Authorization": "Bearer secret-webhook-recaudo"},
+        json={
+            "evento": "aprobado",
+            "id_pago_padre": 12,
+            "id_recaudo_h": 13275,
+            "boleta_numero": "B001-00009999",
+            "estudiante": "PEREZ GOMEZ JUAN",
+            "total_monto": 350,
+            "pdf_nombre_archivo": "B001-00009999.pdf",
+            "pdf_base64": fake_pdf_b64,
+            "revisado_por": "secretaria_ana",
+        },
+    )
+    assert r_ok.status_code == 200
+    body_ok = r_ok.get_json()
+    assert body_ok["success"] is True and body_ok["estado"] == "aprobado" and body_ok["boleta_numero"] == "B001-00009999"
+    assert any(m.get("type") == "document" and m["document"]["id"] == "MEDIA_PDF_9999" for m in sent)
+
+    # 4. Reintento idempotente del mismo webhook -> no reenvía mensaje duplicado
+    sent.clear()
+    r_dup = client.post(
+        "/api/webhooks/recaudo/comprobante",
+        headers={"Authorization": "Bearer secret-webhook-recaudo"},
+        json={"evento": "aprobado", "id_pago_padre": 12},
+    )
+    assert r_dup.status_code == 200 and r_dup.get_json()["duplicado"] is True
+    assert len(sent) == 0
+
+    # 5. Caso desaprobación / rechazo por secretaría -> actualiza a rechazado y avisa al padre por WhatsApp
+    with app.app_context():
+        c2 = Comprobante(
+            telefono="51988112201", dni_estudiante="78744421", id_pago_padre=13,
+            archivo="ctrl2.jpg", mime="image/jpeg", tamano=10, sha256="ctrl124",
+        )
+        db.session.add(c2)
+        db.session.commit()
+        cid2 = c2.id
+
+    sent.clear()
+    r_rej = client.post(
+        "/api/webhooks/recaudo/comprobante",
+        headers={"Authorization": "Bearer secret-webhook-recaudo"},
+        json={"evento": "desaprobado", "id_pago_padre": 13, "motivo": "Monto no coincide con el estado de cuenta"},
+    )
+    assert r_rej.status_code == 200 and r_rej.get_json()["estado"] == "rechazado"
+    assert any("Monto no coincide" in str(m) for m in sent)
+    with app.app_context():
+        assert db.session.get(Comprobante, cid2).estado == "rechazado"
